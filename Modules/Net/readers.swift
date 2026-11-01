@@ -713,7 +713,7 @@ internal class UsageReader: Reader<Network_Usage>, CWEventDelegate, CLLocationMa
     private func fetchPublicIP(family: String) -> Data? {
         let task = Process()
         task.launchPath = "/usr/bin/curl"
-        task.arguments = ["-s", family, "https://api.mac-stats.com/ip"]
+        task.arguments = ["-s", family, "https://ip.mac-stats.com"]
         let pipe = Pipe()
         task.standardOutput = pipe
         do {
