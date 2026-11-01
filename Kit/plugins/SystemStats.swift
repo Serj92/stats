@@ -239,7 +239,7 @@ public class SystemStats {
     public func setMonitoring(_ enabled: Bool, for module: String) {
         Store.shared.set(key: "\(module)_system_stats", value: enabled)
         if !enabled {
-            self.mqtt.discardMetrics(for: module)
+            self._mqtt?.discardMetrics(for: module) // nothing batched if the manager was never created
         }
     }
     
