@@ -53,9 +53,10 @@
 xcodebuild -project Stats.xcodeproj -scheme Stats -configuration Release \
   -derivedDataPath build -destination 'platform=macOS' \
   CODE_SIGN_IDENTITY=431DDD8EC0F96883FB8F26B7404510F9CE69102D \
-  CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=88FBB4GZ5S PROVISIONING_PROFILE_SPECIFIER="" build
+  CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=88FBB4GZ5S PROVISIONING_PROFILE_SPECIFIER="" ARCHS=arm64 build
 ```
 
+- `ARCHS=arm64` (с 02.11.2026) — собираем только под Apple Silicon: машина M3 Pro, на Intel возврата не будет. Без него Release собирается universal, и x86_64-слайсы — 11.4 из 27 МБ приложения, плюс вторая компиляция всего проекта. Рантайм это не меняет (macOS и так грузит только arm64-слайс), выигрыш — размер и время сборки. Задаётся только в командной строке, а не в pbxproj, и Intel-код из исходников **не вырезается**: любой файл, отличающийся от апстрима, конфликтует на каждом его коммите в Intel-ветки (`Sensors/values.swift`, `#if arch(x86_64)` — 21 блок в 11 файлах), а в arm64-сборку этот код и так не попадает. Debug-конфигурация уже собирает одну архитектуру (`ONLY_ACTIVE_ARCH = YES`).
 - `CODE_SIGN_IDENTITY` — обязательно **SHA-1, не строка** (`"Apple Development"` Xcode мапит в несуществующий «Mac Development» и падает).
 - `CODE_SIGN_STYLE=Manual` — `Automatic` триггерит ту же «Mac Development» ошибку.
 - `DEVELOPMENT_TEAM=88FBB4GZ5S` здесь безвреден: manual-подпись берёт явный SHA, чья подпись всё равно даёт OU `T5V6W6793A`. (Менять на `T5V6W6793A` не обязательно — собирается и так.)
@@ -71,6 +72,7 @@ REL=build/Build/Products/Release/Stats.app
 codesign -dvvv "$REL" 2>&1 | grep TeamIdentifier                                                                     # T5V6W6793A
 codesign -dvvv "$REL/Contents/Library/LaunchServices/eu.exelban.Stats.SMC.Helper" 2>&1 | grep TeamIdentifier         # T5V6W6793A
 /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$REL/Contents/Info.plist"                             # версия
+find "$REL" -type f -perm -u+x -exec sh -c 'lipo -archs "$1" 2>/dev/null' _ {} \; | sort | uniq -c                    # только "arm64"
 ```
 
 Все три OU = `T5V6W6793A` → датчики заработают. Различаются → Sensors сломается.
