@@ -48,6 +48,7 @@ internal class InfoReader: Reader<GPUs> {
         let service: io_registry_entry_t
         let IOClass: String
         let accMatch: String
+        let removable: Bool
     }
 
     private var gpus: GPUs = GPUs()
@@ -168,7 +169,8 @@ internal class InfoReader: Reader<GPUs> {
                     IORegistryEntryCreateCFProperty(obj, "IOPCIPrimaryMatch" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String ??
                     ""
                 ).lowercased()
-                self.accelerators.append(Accelerator(service: obj, IOClass: ioClass, accMatch: match))
+                let removable = (IORegistryEntryCreateCFProperty(obj, "Removable" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.boolValue == true
+                self.accelerators.append(Accelerator(service: obj, IOClass: ioClass, accMatch: match, removable: removable))
             } else {
                 IOObjectRelease(obj)
             }
@@ -261,7 +263,7 @@ internal class InfoReader: Reader<GPUs> {
                 type = .unknown
             }
             
-            if type == .discrete, (accelerator["Removable"] as? NSNumber)?.boolValue == true {
+            if type == .discrete, accelerator.removable {
                 type = .external
             }
 
