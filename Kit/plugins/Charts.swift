@@ -243,6 +243,7 @@ public class LineChartView: ChartView {
     private var lastPointTs: Date? // ts of the most recently inserted point; O(1) gap check in addValue
     private var shadowPoints: [DoubleValue?] = []
     private var transparent: Bool = true
+    private var gradientFill: Bool = true
     private var flipY: Bool = false
     private var minMax: Bool = false
     private var color: NSColor
@@ -315,6 +316,7 @@ public class LineChartView: ChartView {
         var originalPoints: [DoubleValue?] = []
         var shadowPoints: [DoubleValue?] = []
         var transparent: Bool = true
+        var gradientFill: Bool = true
         var flipY: Bool = false
         var minMax: Bool = false
         var color: NSColor = .controlAccentColor
@@ -330,6 +332,7 @@ public class LineChartView: ChartView {
             originalPoints = self.orderedPointsLocked()
             shadowPoints = self.shadowPoints
             transparent = self.transparent
+            gradientFill = self.gradientFill
             flipY = self.flipY
             minMax = self.minMax
             color = self.color
@@ -356,14 +359,17 @@ public class LineChartView: ChartView {
         if !transparent {
             gradientColor = color.withAlphaComponent(0.8)
         }
-        if self.cachedGradientKey?.0 != color || self.cachedGradientKey?.1 != transparent {
+        if !gradientFill {
+            gradientColor = color
+        }
+        if gradientFill, self.cachedGradientKey?.0 != color || self.cachedGradientKey?.1 != transparent {
             self.cachedGradient = NSGradient(colors: [
                 gradientColor.withAlphaComponent(0.5),
                 gradientColor.withAlphaComponent(1.0)
             ])
             self.cachedGradientKey = (color, transparent)
         }
-        let gradient = self.cachedGradient
+        let gradient = gradientFill ? self.cachedGradient : nil
 
         let offset: CGFloat = 1 / (NSScreen.main?.backingScaleFactor ?? 1)
         let xLegendHeight: CGFloat = xLegend ? 14 : 0
@@ -725,6 +731,12 @@ public class LineChartView: ChartView {
         self.displayIfVisible()
     }
     
+    public func setGradientFill(_ newValue: Bool) {
+        guard self.read({ self.gradientFill }) != newValue else { return }
+        self.write { self.gradientFill = newValue }
+        self.displayIfVisible()
+    }
+
     public func setSuffix(_ newSuffix: String) {
         guard self.read({ self.suffix }) != newSuffix else { return }
         self.write { self.suffix = newSuffix }
