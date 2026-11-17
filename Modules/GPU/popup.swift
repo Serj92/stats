@@ -13,6 +13,7 @@ import Cocoa
 import Kit
 
 internal class Popup: PopupWrapper {
+    private let chartHistory = LineChartData(capacity: 180)
     private let dashboardHeight: CGFloat = 90
     private let chartHeight: CGFloat = 90 + Constants.Popup.separatorHeight
     private let detailsHeight: CGFloat = (22*5) + Constants.Popup.separatorHeight
@@ -50,12 +51,28 @@ internal class Popup: PopupWrapper {
     
     public init(_ module: ModuleType) {
         super.init(module, frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
-        
+    }
+    
+    public override func loadContent() {
         // Two-column layout: the sections are handed over in reading order and the balancer decides
         // where the columns split, so the popup is roughly half as tall as the old single stack.
         self.makeTwoColumns()
         self.setSections([self.initDashboard(), self.initChart(), self.initDetails(), self.initProcesses()])
         self.layoutColumns()
+    }
+    
+    public override func unloadContent() {
+        self.processes = nil
+        self.processesView = nil
+        self.usageCircle = nil
+        self.memoryTile = nil
+        self.powerTile = nil
+        self.chart = nil
+        self.modelField = nil
+        self.coresField = nil
+        self.utilizationField = nil
+        self.aneField = nil
+        self.fpsField = nil
     }
     
     required init?(coder: NSCoder) {
@@ -125,7 +142,7 @@ internal class Popup: PopupWrapper {
         container.layer?.cornerRadius = Constants.Popup.radius
 
         let chartFrame = NSRect(x: 1, y: 0, width: view.frame.width - 2, height: container.frame.height)
-        self.chart = LineChartView(frame: chartFrame, num: self.lineChartHistory, scale: self.lineChartScale, fixedScale: self.lineChartFixedScale)
+        self.chart = LineChartView(frame: chartFrame, scale: self.lineChartScale, fixedScale: self.lineChartFixedScale, history: self.chartHistory)
         self.chart?.autoresizingMask = [.width, .height]
         container.addSubview(self.chart!)
 
@@ -209,6 +226,7 @@ internal class Popup: PopupWrapper {
     }
     
     public func numberOfProcessesUpdated() {
+        guard self.contentLoaded else { return }
         if self.processes?.count == self.numberOfProcesses { return }
         
         if let old = self.processesView {
@@ -223,9 +241,14 @@ internal class Popup: PopupWrapper {
     }
     
     public func loadCallback(_ value: GPU_Info) {
+        let date = Date()
         self.apply(value, to: self.loadCache, render: self.renderLoad)
-        if let utilization = value.utilization {
-            self.chart?.addValue(utilization)
+        DispatchQueue.main.async {
+            if let utilization = value.utilization {
+                let sample = DoubleValue(utilization, at: date)
+                self.chartHistory.append(sample)
+                self.chart?.historyUpdated()
+            }
         }
     }
     

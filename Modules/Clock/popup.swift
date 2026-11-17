@@ -13,7 +13,8 @@ import Cocoa
 import Kit
 
 internal class Popup: PopupWrapper {
-    private let orderTableView: OrderTableView = OrderTableView()
+    private lazy var orderTableView: OrderTableView = OrderTableView()
+    private var settingsLoaded: Bool = false
     private var list: [Clock_t] = []
     private let cache = PopupCache<[Clock_t]>()
     
@@ -37,6 +38,12 @@ internal class Popup: PopupWrapper {
         self.orientation = .horizontal
         self.distribution = .fillEqually
         self.alignment = .top
+
+        self.calendarState = Store.shared.bool(key: "\(self.title)_calendar", defaultValue: self.calendarState)
+        self.weekNumbersState = Store.shared.bool(key: "\(self.title)_calendarWeekNumbers", defaultValue: self.weekNumbersState)
+    }
+    
+    public override func loadContent() {
         let left = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
         let right = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
         for col in [left, right] {
@@ -50,19 +57,17 @@ internal class Popup: PopupWrapper {
         self.addArrangedSubview(right)
         self.setFrameSize(NSSize(width: Constants.Popup.width*2 + self.spacing, height: 0))
 
-        self.calendarState = Store.shared.bool(key: "\(self.title)_calendar", defaultValue: self.calendarState)
-        self.weekNumbersState = Store.shared.bool(key: "\(self.title)_calendarWeekNumbers", defaultValue: self.weekNumbersState)
         self.calendarView = CalendarView(Constants.Popup.width, showWeekNumbers: self.weekNumbersState)
-
-        self.orderTableView.reorderCallback = { [weak self] in
-            self?.rearrange()
-        }
-
         if let calendar = self.calendarView, self.calendarState {
             left.addArrangedSubview(calendar)
         }
-
         self.recalculateHeight()
+    }
+    
+    public override func unloadContent() {
+        self.calendarView = nil
+        self.leftColumn = nil
+        self.rightColumn = nil
     }
     
     required init?(coder: NSCoder) {
@@ -70,12 +75,13 @@ internal class Popup: PopupWrapper {
     }
     
     internal func callback(_ list: [Clock_t]) {
-        if list.count != self.orderTableView.list.count || self.orderTableView.window?.isVisible ?? false {
+        if self.settingsLoaded && (list.count != self.orderTableView.list.count || self.orderTableView.window?.isVisible ?? false) {
             self.orderTableView.list = list.sorted(by: { $0.popupIndex < $1.popupIndex })
             self.orderTableView.update()
         }
         
-        self.cache.apply(list, visible: self.window?.isVisible ?? false, render: self.render)
+        self.list = list
+        self.apply(list, to: self.cache, render: self.render)
     }
     
     private func render(_ list: [Clock_t]) {
@@ -96,8 +102,6 @@ internal class Popup: PopupWrapper {
                 self.rightColumn?.addArrangedSubview(ClockView(width: Constants.Popup.width, clock: c))
             }
         }
-        
-        self.list = sorted
     }
     
     private func columnHeight(_ col: NSStackView?) -> CGFloat {
@@ -115,6 +119,12 @@ internal class Popup: PopupWrapper {
     }
     
     public override func settings() -> NSView? {
+        self.settingsLoaded = true
+        self.orderTableView.list = self.list.sorted(by: { $0.popupIndex < $1.popupIndex })
+        self.orderTableView.update()
+        self.orderTableView.reorderCallback = { [weak self] in
+            self?.rearrange()
+        }
         let view = SettingsContainerView()
         
         view.addArrangedSubview(PreferencesSection([
