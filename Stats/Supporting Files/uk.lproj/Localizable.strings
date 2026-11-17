@@ -68,6 +68,7 @@
 "Cube" = "Кубічне";
 "Logarithmic" = "Логарифмічне";
 "Fixed scale" = "Фіксована";
+"Cores" = "Ядра";
 "Core" = "Ядро";
 "Settings" = "Налаштування";
 "Name" = "Назва";
@@ -319,7 +320,9 @@
 "Status" = "Статус";
 "Utilization" = "Використання";
 "Renderer utilization" = "Використання рендерера";
+"Renderer utilization history" = "Історія використання рендерера"; // qwen3.8:27b
 "Tiler utilization" = "Використання тайлера";
+"Tiler utilization history" = "Історія використання тайлера"; // qwen3.8:27b
 "GPU usage threshold" = "Поріг використання графічного процесора";
 "GPU usage is" = "Використання графічного процесора %0";
 "ANE utilization" = "Використання ANE"; // qwen3.8:27b

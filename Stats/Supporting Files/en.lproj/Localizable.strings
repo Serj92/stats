@@ -68,6 +68,7 @@
 "Cube" = "Cube";
 "Logarithmic" = "Logarithmic";
 "Fixed scale" = "Fixed";
+"Cores" = "Cores";
 "Core" = "Core";
 "Settings" = "Settings";
 "Name" = "Name";
@@ -319,7 +320,9 @@
 "Status" = "Status";
 "Utilization" = "Utilization";
 "Renderer utilization" = "Renderer utilization";
+"Renderer utilization history" = "Renderer utilization history";
 "Tiler utilization" = "Tiler utilization";
+"Tiler utilization history" = "Tiler utilization history";
 "GPU usage threshold" = "GPU usage threshold";
 "GPU usage is" = "GPU usage is %0";
 "ANE utilization" = "ANE utilization";

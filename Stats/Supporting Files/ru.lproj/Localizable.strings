@@ -68,6 +68,7 @@
 "Cube" = "Кубическое";
 "Logarithmic" = "Логарифмическое";
 "Fixed scale" = "Фиксированное";
+"Cores" = "Ядра";
 "Core" = "Ядро";
 "Settings" = "Настройки";
 "Name" = "Название";
@@ -319,7 +320,9 @@
 "Status" = "Статус";
 "Utilization" = "Использование";
 "Renderer utilization" = "Использование рендерера";
+"Renderer utilization history" = "История загрузки рендера"; // qwen3.8:27b
 "Tiler utilization" = "Использование тайлера";
+"Tiler utilization history" = "История загрузки Tiler"; // qwen3.8:27b
 "GPU usage threshold" = "Порог использования графического процессора";
 "GPU usage is" = "Использование графического процессора %0";
 "ANE utilization" = "Использование ANE"; // qwen3.8:27b
