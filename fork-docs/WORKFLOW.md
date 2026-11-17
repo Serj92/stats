@@ -41,7 +41,7 @@ git commit -m "feat: краткое описание"
 
 Новые строки интерфейса — сразу EN + RU + UK в `*.lproj/Localizable.strings`. Остальные языки их не получают сознательно: там строка откатывается на английский ключ, а 38 файлов, которые апстрим правит каждый релиз, не обрастают нашими строками.
 
-Проверка: `python3 Kit/scripts/i18n.py` (без аргументов — `check`). С v3.0.17 скрипт сверяет наборы ключей, а не строки по номерам, поэтому **падает всегда**: наши ключи есть только в en/ru/uk, это 11 × 38 = 418 ошибок `missing key` (цифра растёт с каждым новым ключом). Смотреть на всё остальное — прежде всего `duplicate key`. Отфильтровать наш шум:
+Проверка: `python3 Kit/scripts/i18n.py` (без аргументов — `check`). С v3.0.17 скрипт сверяет наборы ключей, а не строки по номерам, поэтому **падает всегда**: наши ключи есть только в en/ru/uk, это 14 × 38 = 532 ошибки `missing key` (цифра растёт с каждым новым ключом). Смотреть на всё остальное — прежде всего `duplicate key`. Отфильтровать наш шум:
 
 ```bash
 python3 Kit/scripts/i18n.py 2>&1 | grep -E 'duplicate key|missing key' | grep -vFf <(grep -oE '^"[^"]+"' "Stats/Supporting Files/en.lproj/Localizable.strings" | sort | comm -13 <(git show upstream/master:"Stats/Supporting Files/en.lproj/Localizable.strings" | grep -oE '^"[^"]+"' | sort) - | sed 's/^/missing key /')
