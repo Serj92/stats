@@ -15,7 +15,7 @@ import Kit
 internal class Popup: PopupWrapper {
     private let dashboardHeight: CGFloat = 90
     private let chartHeight: CGFloat = 90 + Constants.Popup.separatorHeight
-    private let detailsHeight: CGFloat = (22*7) + Constants.Popup.separatorHeight
+    private let detailsHeight: CGFloat = (22*5) + Constants.Popup.separatorHeight
     
     private let loadCache = PopupCache<GPU_Info>()
     private let processesCache = PopupCache<[TopProcess]>()
@@ -34,8 +34,6 @@ internal class Popup: PopupWrapper {
     }
     
     private var usageCircle: PieChartView? = nil
-    private var renderCircle: PieChartView? = nil
-    private var tilerCircle: PieChartView? = nil
 
     private var chart: LineChartView? = nil
     private var lineChartHistory: Int = 180
@@ -45,8 +43,6 @@ internal class Popup: PopupWrapper {
     private var modelField: NSTextField? = nil
     private var coresField: NSTextField? = nil
     private var utilizationField: NSTextField? = nil
-    private var renderField: NSTextField? = nil
-    private var tilerField: NSTextField? = nil
     private var aneField: NSTextField? = nil
     private var fpsField: NSTextField? = nil
     
@@ -85,25 +81,13 @@ internal class Popup: PopupWrapper {
         let usageX = (view.frame.width - usageSize)/2
         
         let usage = NSView(frame: NSRect(x: usageX, y: (view.frame.height - usageSize)/2, width: usageSize, height: usageSize))
-        let render = NSView(frame: NSRect(x: (usageX - 50)/2, y: (view.frame.height - 50)/2 - 3, width: 50, height: 50))
-        let tiler = NSView(frame: NSRect(x: (usageX+usageSize) + (usageX - 50)/2, y: 0, width: 50, height: self.dashboardHeight))
-        
+
         self.usageCircle = PieChartView(frame: NSRect(x: 0, y: 0, width: usage.frame.width, height: usage.frame.height), drawValue: true)
         self.usageCircle!.toolTip = localizedString("Utilization")
         usage.addSubview(self.usageCircle!)
-        
-        self.renderCircle = PieChartView(frame: NSRect(x: 0, y: 0, width: render.frame.width, height: render.frame.height), drawValue: true)
-        self.renderCircle!.toolTip = localizedString("Renderer utilization")
-        render.addSubview(self.renderCircle!)
-        
-        self.tilerCircle = PieChartView(frame: NSRect(x: 0, y: 0, width: tiler.frame.width, height: tiler.frame.height), drawValue: true)
-        self.tilerCircle!.toolTip = localizedString("Tiler utilization")
-        tiler.addSubview(self.tilerCircle!)
-        
-        view.addSubview(render)
+
         view.addSubview(usage)
-        view.addSubview(tiler)
-        
+
         return view
     }
     
@@ -151,8 +135,6 @@ internal class Popup: PopupWrapper {
         self.modelField = popupRow(container, title: "\(localizedString("Model")):", value: "").1
         self.coresField = popupRow(container, title: "\(localizedString("Cores")):", value: localizedString("Unknown")).1
         self.utilizationField = popupRow(container, title: "\(localizedString("Utilization")):", value: "").1
-        self.renderField = popupRow(container, title: "\(localizedString("Renderer utilization")):", value: "").1
-        self.tilerField = popupRow(container, title: "\(localizedString("Tiler utilization")):", value: "").1
         self.aneField = popupRow(container, title: "\(localizedString("ANE utilization")):", value: "").1
         self.fpsField = popupRow(container, title: "\("FPS"):", value: "").1
         
@@ -240,18 +222,6 @@ internal class Popup: PopupWrapper {
             self.usageCircle?.setValue(utilization)
             self.usageCircle?.needsDisplay = true
             self.utilizationField?.stringValue = "\(Int(utilization*100))%"
-        }
-        if let utilization = value.renderUtilization {
-            self.renderCircle?.toolTip = "\(localizedString("Renderer utilization")): \(Int(utilization.rounded(toPlaces: 2) * 100))%"
-            self.renderCircle?.setValue(utilization)
-            self.renderCircle?.needsDisplay = true
-            self.renderField?.stringValue = "\(Int(utilization*100))%"
-        }
-        if let utilization = value.tilerUtilization {
-            self.tilerCircle?.toolTip = "\(localizedString("Tiler utilization")): \(Int(utilization.rounded(toPlaces: 2) * 100))%"
-            self.tilerCircle?.setValue(utilization)
-            self.tilerCircle?.needsDisplay = true
-            self.tilerField?.stringValue = "\(Int(utilization*100))%"
         }
         if let utilization = value.aneUtilization {
             self.aneField?.stringValue = "\(Int(utilization*100))%"
