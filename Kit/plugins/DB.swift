@@ -133,20 +133,19 @@ public class DB {
     }
 
     public func insert(key: String, value: Codable, force: Bool = false) {
-        self.setValue(value, for: key)
-        guard let blobData = try? DB.encoder.encode(value), let str = String(data: blobData, encoding: .utf8) else { return }
-
-        // Compare-and-set the write throttle atomically: checking writeTS and setting it in two
-        // separate queue.sync calls leaves a window where concurrent inserts both pass the guard.
-        let now = Date()
-        let shouldWrite: Bool = self.queue.sync {
+        // One queue.sync for value, throttle check and write timestamp: the compare-and-set stays
+        // atomic, and the JSON encode is skipped entirely for inserts inside the 30 s throttle.
+        let str: String? = self.queue.sync {
+            self._values[key] = value
+            let now = Date()
             if !force, let ts = self._writeTS[key], (now.timeIntervalSince1970-ts.timeIntervalSince1970) < 30 {
-                return false
+                return nil
             }
+            guard let blobData = try? DB.encoder.encode(value), let str = String(data: blobData, encoding: .utf8) else { return nil }
             self._writeTS[key] = now
-            return true
+            return str
         }
-        guard shouldWrite else { return }
+        guard let str else { return }
 
         self.lldb?.insert(key, value: str)
     }
