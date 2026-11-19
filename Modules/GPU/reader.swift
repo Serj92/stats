@@ -85,6 +85,7 @@ internal class InfoReader: Reader<GPUs> {
         self.aneMaxPower = maxANEPower(for: SystemKit.shared.device.platform)
         self.setupANE()
         self.setupFrames()
+        self.setupGPUPower()
         #endif
 
         devices.forEach { (dict: NSDictionary) in
@@ -134,17 +135,21 @@ internal class InfoReader: Reader<GPUs> {
             let anePower = self.readANEPower()
             let aneUtil = anePower.map { min(1.0, max(0.0, $0 / self.aneMaxPower)) }
             let fpsValue = self.readFrames()
+            let gpuPower = self.readGPUPower()
             for i in self.gpus.list.indices where self.gpus.list[i].IOClass.lowercased().contains("agx") {
                 self.gpus.list[i].aneUtilization = aneUtil ?? 0
                 self.gpus.list[i].fps = fpsValue
+                self.gpus.list[i].power = gpuPower
             }
         } else {
             // Drop the baselines so the first value after reopening is not an average over the hidden period.
             self.previousANERead = nil
             self.previousFramesTime = 0
+            self.previousGPURead = nil
             for i in self.gpus.list.indices where self.gpus.list[i].IOClass.lowercased().contains("agx") {
                 self.gpus.list[i].aneUtilization = nil
                 self.gpus.list[i].fps = nil
+                self.gpus.list[i].power = nil
             }
         }
         #endif
@@ -221,6 +226,7 @@ internal class InfoReader: Reader<GPUs> {
             let utilization: Int? = stats["Device Utilization %"] as? Int ?? stats["GPU Activity(%)"] as? Int ?? nil
             let renderUtilization: Int? = stats["Renderer Utilization %"] as? Int ?? nil
             let tilerUtilization: Int? = stats["Tiler Utilization %"] as? Int ?? nil
+            let memory = stats["In use system memory"] as? Int ?? nil
             var temperature: Int? = stats["Temperature(C)"] as? Int ?? nil
             let fanSpeed: Int? = stats["Fan Speed(%)"] as? Int ?? nil
             let coreClock: Int? = stats["Core Clock(MHz)"] as? Int ?? nil
@@ -322,6 +328,9 @@ internal class InfoReader: Reader<GPUs> {
             }
             if let value = memoryClock {
                 self.gpus.list[idx].memoryClock = value
+            }
+            if let value = memory {
+                self.gpus.list[idx].memory = Double(value)
             }
         }
         return true
@@ -455,6 +464,65 @@ internal class InfoReader: Reader<GPUs> {
         let elapsed = now.timeIntervalSince(previousRead)
         guard elapsed > 0 else { return 0 }
         return (currentEnergy - self.previousANEEnergy) / elapsed
+    }
+    
+    // MARK: - GPU power
+    
+    // A separate one-channel subscription rather than a second channel in the ANE one: readANEPower()
+    // stays byte-identical to upstream, and the extra sample is taken only while the popup is open.
+    private var gpuPowerChannels: CFMutableDictionary? = nil
+    private var gpuPowerSubscription: IOReportSubscriptionRef? = nil
+    private var previousGPUEnergy: Double = 0
+    private var previousGPURead: Date? = nil
+    
+    private func setupGPUPower() {
+        guard let channel = IOReportCopyChannelsInGroup("Energy Model" as CFString, nil, 0, 0, 0)?.takeRetainedValue() else { return }
+        
+        let size = CFDictionaryGetCount(channel)
+        guard let mutable = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, size, channel),
+              let dict = mutable as? [String: Any], let all = dict["IOReportChannels"] as? [CFDictionary] else { return }
+        
+        let gpu = all.filter { (IOReportChannelGetChannelName($0)?.takeUnretainedValue() as String?) == "GPU Energy" }
+        guard !gpu.isEmpty else { return }
+        (mutable as NSMutableDictionary)["IOReportChannels"] = gpu
+        
+        self.gpuPowerChannels = mutable
+        var sub: Unmanaged<CFMutableDictionary>?
+        self.gpuPowerSubscription = IOReportCreateSubscription(nil, mutable, &sub, 0, nil)
+        sub?.release()
+    }
+    
+    // Watts averaged since the previous call; nil on the first call after a reset.
+    private func readGPUPower() -> Double? {
+        guard let subscription = self.gpuPowerSubscription,
+              let channels = self.gpuPowerChannels,
+              let reportSample = IOReportCreateSamples(subscription, channels, nil)?.takeRetainedValue(),
+              let dict = reportSample as? [String: Any],
+              let channelsList = dict["IOReportChannels"] as? [CFDictionary],
+              let item = channelsList.first else {
+            return nil
+        }
+        
+        let raw = Double(IOReportSimpleGetIntegerValue(item, 0))
+        let unit = (IOReportChannelGetUnitLabel(item)?.takeUnretainedValue() as? String)?
+            .trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        let energy: Double
+        switch unit {
+        case "mj":       energy = raw / 1e3
+        case "uj", "µj": energy = raw / 1e6
+        case "pj":       energy = raw / 1e12
+        default:         energy = raw / 1e9
+        }
+        
+        let now = Date()
+        defer {
+            self.previousGPUEnergy = energy
+            self.previousGPURead = now
+        }
+        guard let previousRead = self.previousGPURead else { return nil }
+        let elapsed = now.timeIntervalSince(previousRead)
+        guard elapsed > 0 else { return nil }
+        return max(0, (energy - self.previousGPUEnergy) / elapsed)
     }
 }
 

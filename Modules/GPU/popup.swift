@@ -34,6 +34,8 @@ internal class Popup: PopupWrapper {
     }
     
     private var usageCircle: PieChartView? = nil
+    private var memoryTile: NSTextField? = nil
+    private var powerTile: NSTextField? = nil
 
     private var chart: LineChartView? = nil
     private var lineChartHistory: Int = 180
@@ -81,14 +83,31 @@ internal class Popup: PopupWrapper {
         let usageX = (view.frame.width - usageSize)/2
         
         let usage = NSView(frame: NSRect(x: usageX, y: (view.frame.height - usageSize)/2, width: usageSize, height: usageSize))
-
+        
         self.usageCircle = PieChartView(frame: NSRect(x: 0, y: 0, width: usage.frame.width, height: usage.frame.height), drawValue: true)
         self.usageCircle!.toolTip = localizedString("Utilization")
         usage.addSubview(self.usageCircle!)
-
+        
         view.addSubview(usage)
-
+        
+        self.memoryTile = self.dashboardTile(view, x: 0, width: usageX, title: localizedString("Memory"))
+        self.powerTile = self.dashboardTile(view, x: usageX + usageSize, width: view.frame.width - usageX - usageSize, title: localizedString("Power"))
+        
         return view
+    }
+    
+    // A value over its caption, centred in one side column of the dashboard.
+    private func dashboardTile(_ view: NSView, x: CGFloat, width: CGFloat, title: String) -> NSTextField {
+        let value = ValueField(frame: NSRect(x: x, y: 44, width: width, height: 20), "")
+        value.alignment = .center
+        value.font = NSFont.systemFont(ofSize: 15, weight: .regular)
+        
+        let caption = LabelField(frame: NSRect(x: x, y: 28, width: width, height: 14), title, size: 11)
+        caption.alignment = .center
+        
+        view.addSubview(value)
+        view.addSubview(caption)
+        return value
     }
     
     private func initChart() -> NSView  {
@@ -223,6 +242,10 @@ internal class Popup: PopupWrapper {
             self.usageCircle?.needsDisplay = true
             self.utilizationField?.stringValue = "\(Int(utilization*100))%"
         }
+        if let memory = value.memory {
+            self.memoryTile?.stringValue = Units(bytes: Int64(memory)).getReadableMemory(style: .memory)
+        }
+        self.powerTile?.stringValue = value.power.map { String(format: "%.2f W", $0) } ?? ""
         if let utilization = value.aneUtilization {
             self.aneField?.stringValue = "\(Int(utilization*100))%"
         }

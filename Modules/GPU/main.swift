@@ -40,6 +40,9 @@ public struct GPU_Info: Codable {
     public var renderUtilization: Double? = nil
     public var tilerUtilization: Double? = nil
     public var aneUtilization: Double? = nil
+    
+    public var memory: Double? = nil
+    public var power: Double? = nil
     public var fps: Double? = nil
     
     init(id: String, type: GPU_type, IOClass: String, vendor: String? = nil, model: String, cores: Int?, utilization: Double? = nil, render: Double? = nil, tiler: Double? = nil) {
