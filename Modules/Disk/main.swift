@@ -106,7 +106,7 @@ public class Disks: Codable, RemoteType {
     
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(array, forKey: .array)
+        try container.encode(self.array, forKey: .array)
     }
     
     init() {}

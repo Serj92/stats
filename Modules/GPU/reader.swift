@@ -223,14 +223,14 @@ internal class InfoReader: Reader<GPUs> {
             var predictModel = ""
             var type: GPU_types = .unknown
             
-            let utilization: Int? = stats["Device Utilization %"] as? Int ?? stats["GPU Activity(%)"] as? Int ?? nil
-            let renderUtilization: Int? = stats["Renderer Utilization %"] as? Int ?? nil
-            let tilerUtilization: Int? = stats["Tiler Utilization %"] as? Int ?? nil
-            let memory = stats["In use system memory"] as? Int ?? nil
-            var temperature: Int? = stats["Temperature(C)"] as? Int ?? nil
-            let fanSpeed: Int? = stats["Fan Speed(%)"] as? Int ?? nil
-            let coreClock: Int? = stats["Core Clock(MHz)"] as? Int ?? nil
-            let memoryClock: Int? = stats["Memory Clock(MHz)"] as? Int ?? nil
+            let utilization: Int? = stats["Device Utilization %"] as? Int ?? stats["GPU Activity(%)"] as? Int
+            let renderUtilization: Int? = stats["Renderer Utilization %"] as? Int
+            let tilerUtilization: Int? = stats["Tiler Utilization %"] as? Int
+            let memory = stats["In use system memory"] as? Int
+            var temperature: Int? = stats["Temperature(C)"] as? Int
+            let fanSpeed: Int? = stats["Fan Speed(%)"] as? Int
+            let coreClock: Int? = stats["Core Clock(MHz)"] as? Int
+            let memoryClock: Int? = stats["Memory Clock(MHz)"] as? Int
             
             if ioClass == "nvaccelerator" || ioClass.contains("nvidia") { // nvidia
                 predictModel = "Nvidia Graphics"
@@ -272,15 +272,15 @@ internal class InfoReader: Reader<GPUs> {
             if type == .discrete, accelerator.removable {
                 type = .external
             }
-
-            if model == "" {
+            
+            if model.isEmpty {
                 model = predictModel
             }
             if let v = vendor {
                 model = model.removedRegexMatches(pattern: v, replaceWith: "").trimmingCharacters(in: .whitespacesAndNewlines)
             }
             
-            if self.gpus.list.first(where: { $0.id == id }) == nil {
+            if !self.gpus.list.contains(where: { $0.id == id }) {
                 self.gpus.list.append(GPU_Info(
                     id: id,
                     type: type.rawValue,
@@ -438,7 +438,7 @@ internal class InfoReader: Reader<GPUs> {
             let raw = Double(IOReportSimpleGetIntegerValue(item, 0))
             let unit = (IOReportChannelGetUnitLabel(item)?.takeUnretainedValue() as? String)?
                 .trimmingCharacters(in: .whitespaces) ?? ""
-            
+                
             let joules: Double
             switch unit.lowercased() {
             case "mj":       joules = raw / 1e3

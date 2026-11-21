@@ -14,20 +14,20 @@ import Carbon
 
 internal final class RegexCache {
     static let shared = RegexCache()
-
+    
     private var cache: [String: NSRegularExpression] = [:]
     private let lock = NSLock()
-
+    
     func regex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
         let key = "\(options.rawValue):\(pattern)"
-
+        
         self.lock.lock()
         defer { self.lock.unlock() }
-
+        
         if let cached = self.cache[key] {
             return cached
         }
-
+        
         guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
             return nil
         }
@@ -173,7 +173,7 @@ extension String: @retroactive LocalizedError {
     public var errorDescription: String? { return self }
     
     public var digits: String {
-        return components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
+        return self.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
     }
     
     public func widthOfString(usingFont font: NSFont) -> CGFloat {
@@ -192,7 +192,7 @@ extension String: @retroactive LocalizedError {
             return ("", self)
         }
         let range = NSRange(self.startIndex..., in: self)
-
+        
         if let match = regex.firstMatch(in: self, options: [], range: range) {
             if let range = Range(match.range, in: self) {
                 let cropped = String(self[range]).trimmingCharacters(in: .whitespaces)
@@ -201,21 +201,21 @@ extension String: @retroactive LocalizedError {
                 return (cropped, remaining.trimmingCharacters(in: .whitespaces))
             }
         }
-
+        
         return ("", self)
     }
-
+    
     public func find(pattern: String) -> String {
         guard let regex = RegexCache.shared.regex(pattern) else {
             return ""
         }
         let stringRange = NSRange(self.startIndex..., in: self)
-
+        
         if let searchRange = regex.firstMatch(in: self, options: [], range: stringRange),
            let matchRange = Range(searchRange.range, in: self) {
             return String(self[matchRange]).trimmingCharacters(in: .whitespaces)
         }
-
+        
         return ""
     }
     
@@ -249,7 +249,7 @@ extension String: @retroactive LocalizedError {
     }
     
     func removingWhitespaces() -> String {
-        return components(separatedBy: .whitespaces).joined()
+        return self.components(separatedBy: .whitespaces).joined()
     }
 }
 
@@ -370,7 +370,7 @@ public extension Double {
 
 public extension NSView {
     var isDarkMode: Bool {
-        switch effectiveAppearance.name {
+        switch self.effectiveAppearance.name {
         case .darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark:
             return true
         default:
@@ -613,7 +613,7 @@ public class TextView: NSTextField {
 
 public extension OperatingSystemVersion {
     func getFullVersion(separator: String = ".") -> String {
-        return "\(majorVersion)\(separator)\(minorVersion)\(separator)\(patchVersion)"
+        return "\(self.majorVersion)\(separator)\(self.minorVersion)\(separator)\(self.patchVersion)"
     }
 }
 
@@ -770,13 +770,13 @@ extension NSTextView {
 
 public extension Data {
     var socketAddress: sockaddr {
-        return withUnsafeBytes { $0.load(as: sockaddr.self) }
+        return self.withUnsafeBytes { $0.load(as: sockaddr.self) }
     }
 }
 
 public extension Date {
     func convertToTimeZone(_ timeZone: TimeZone) -> Date {
-        return addingTimeInterval(TimeInterval(timeZone.secondsFromGMT(for: self) - TimeZone.current.secondsFromGMT(for: self)))
+        return self.addingTimeInterval(TimeInterval(timeZone.secondsFromGMT(for: self) - TimeZone.current.secondsFromGMT(for: self)))
     }
     
     func currentTimeSeconds() -> Int {
@@ -859,8 +859,8 @@ public class KeyboardShartcutView: NSStackView {
         valueField.textColor = .textColor
         valueField.alignment = .center
         
-        let startButton = buttonIconView(#selector(self.startListening), icon: self.startIcon, height: 15)
-        let stopButton = buttonIconView(#selector(self.stopListening), icon: self.stopIcon, height: 15)
+        let startButton = self.buttonIconView(#selector(self.startListening), icon: self.startIcon, height: 15)
+        let stopButton = self.buttonIconView(#selector(self.stopListening), icon: self.stopIcon, height: 15)
         
         self.addArrangedSubview(valueField)
         self.addArrangedSubview(startButton)
