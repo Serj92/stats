@@ -231,29 +231,14 @@ public class SWidget {
     public private(set) lazy var image: NSImage = self.imageProvider()
     public var item: widget_p
     
-    // Cached: reader callbacks ask every widget of a module on every tick, and each call re-read
-    // the Store and re-split the list. There is one SWidget per module and type, and only its own
-    // setter changes whether that type is in the list, so the cache cannot go stale.
-    private let activeLock = NSLock()
-    private var activeCache: Bool? = nil
     public var isActive: Bool {
-        get {
-            self.activeLock.lock()
-            defer { self.activeLock.unlock() }
-            if let cached = self.activeCache { return cached }
-            let value = self.list.contains{ $0 == self.type }
-            self.activeCache = value
-            return value
-        }
+        get { self.list.contains{ $0 == self.type } }
         set {
-            self.activeLock.lock()
-            defer { self.activeLock.unlock() }
             if newValue {
                 self.list.append(self.type)
             } else {
                 self.list.removeAll{ $0 == self.type }
             }
-            self.activeCache = newValue
         }
     }
     
