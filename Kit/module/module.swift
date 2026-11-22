@@ -374,11 +374,7 @@ open class Module {
             popup.openedBy = widget
         }
         
-        // A hidden popup always opens. occlusionState comes from WindowServer asynchronously and can
-        // still say "visible" right after the popup was hidden by a quick switch to another icon;
-        // the click then took the close branch, and ordering out the already hidden window also
-        // took key status from the popup that was open, so both ended up closed.
-        if !popup.isVisible || popup.occlusionState.rawValue == 8192 || reopen {
+        if popup.occlusionState.rawValue == 8192 || reopen {
             popup.contentView?.invalidateIntrinsicContentSize()
             
             let windowCenter = popup.contentView!.intrinsicContentSize.width / 2
