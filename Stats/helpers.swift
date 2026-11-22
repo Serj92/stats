@@ -339,8 +339,12 @@ extension AppDelegate {
     //
     // Overriding the gate on NSStatusBarWindow only (a status bar window can never be tiled)
     // stops the sync from ever being scheduled; all other windows keep the default behavior.
+    //
+    // Applied from macOS 15 (where window tiling appeared), not only Tahoe: 15.8 runs the same
+    // chain without the log spam — a timer, a run loop observer and a WindowServer IPC on the
+    // main thread after every widget redraw, about once a second.
     internal func suppressStatusBarTilingConstraintUpdates() {
-        guard #available(macOS 26.0, *) else { return }
+        guard #available(macOS 15.0, *) else { return }
         let selector = NSSelectorFromString("_needsTilingConstraintUpdate")
         guard let cls = NSClassFromString("NSStatusBarWindow"),
               let method = class_getInstanceMethod(cls, selector) else { return }
