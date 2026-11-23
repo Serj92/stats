@@ -23,6 +23,7 @@ public struct Popup_c_s {
     public let portalHeight: CGFloat = 120
     public let radius: CGFloat = 6
     public let processHeight: CGFloat = 22
+    public let dashboardHeight: CGFloat = 120
 }
 
 public struct Settings_c_s {

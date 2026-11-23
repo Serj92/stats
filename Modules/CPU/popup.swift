@@ -14,11 +14,9 @@ import Kit
 
 internal class Popup: PopupWrapper {
     private let chartHistory = LineChartData(capacity: 180)
-    private let dashboardHeight: CGFloat = 90
-    private let chartHeight: CGFloat = 120 + Constants.Popup.separatorHeight + Constants.Popup.spacing*2
     private var detailsHeight: CGFloat {
         get {
-            var count: CGFloat = isARM ? 4 : 6
+            var count: CGFloat = isARM ? 3 : 5
             if SystemKit.shared.device.info.cpu?.eCores != nil {
                 count += 1
             }
@@ -31,7 +29,6 @@ internal class Popup: PopupWrapper {
             return (22*count) + Constants.Popup.separatorHeight
         }
     }
-    private let averageHeight: CGFloat = (22*3) + Constants.Popup.separatorHeight
     private var frequencyHeight: CGFloat {
         get {
             var count: CGFloat = 1
@@ -48,16 +45,11 @@ internal class Popup: PopupWrapper {
         }
     }
     private let processHeight: CGFloat = 22
-    // Manual fan-boost levels written to the fun-fan-control `boost` flag file. Ordered top-to-bottom
-    // in the popup; single-select with the option to clear (temperature curve resumes control).
-    private let fanControlLevels: [(level: Int, label: String)] = [
-        (100, "Fan speed 100%"),
-        (50, "Fan speed 50%"),
-        (25, "Fan speed 25%")
-    ]
-    // +1 row for the live "current speed" readout below the level toggles.
-    private var fanControlHeight: CGFloat { CGFloat(22 * (self.fanControlLevels.count + 1)) + Constants.Popup.separatorHeight }
-
+    
+    private var temperatureField: NSTextField? = nil
+    private var frequencyField: NSTextField? = nil
+    private var uptimeField: NSTextField? = nil
+    
     private var systemField: NSTextField? = nil
     private var userField: NSTextField? = nil
     private var idleField: NSTextField? = nil
@@ -66,7 +58,6 @@ internal class Popup: PopupWrapper {
     private var eCoresField: NSTextField? = nil
     private var pCoresField: NSTextField? = nil
     private var sCoresField: NSTextField? = nil
-    private var uptimeField: NSTextField? = nil
     private var average1Field: NSTextField? = nil
     private var average5Field: NSTextField? = nil
     private var average15Field: NSTextField? = nil
@@ -87,25 +78,19 @@ internal class Popup: PopupWrapper {
     
     private var chartPrefSection: PreferencesSection? = nil
     private var sliderView: NSView? = nil
-    private var fanControlView: NSView? = nil
-    private var fanBoostSwitches: [NSSwitch] = []
-    private var fanStatusField: ValueField? = nil
-
+    
     private var lineChart: LineChartView? = nil
     private var columnChart: ColumnChartView? = nil
     private var circle: PieChartView? = nil
-    private var temperatureCircle: PieChartView? = nil
-    private var frequencyCircle: PieChartView? = nil
     
     private let processCache = PopupCache<[TopProcess]>()
     private let loadCache = PopupCache<CPU_Load>()
-    private let temperatureCache = PopupCache<Double>()
-    private let frequencyCache = PopupCache<CPU_Frequency>()
+    private let temperatureCache = PopupCache<Double?>()
+    private let frequencyCache = PopupCache<CPU_Frequency?>()
     private let limitCache = PopupCache<CPU_Limit>()
     private let averageCache = PopupCache<CPU_AverageLoad>()
     
     private var processes: ProcessesView? = nil
-    private var maxFreq: Double = 0
     private var lineChartHistory: Int = 180
     private var lineChartScale: Scale = .none
     private var lineChartFixedScale: Double = 1
@@ -120,12 +105,6 @@ internal class Popup: PopupWrapper {
     private var chartColor: NSColor { self.chartColorState.additional as? NSColor ?? NSColor.systemBlue }
     private var eCoresColorState: SColor = .teal
     private var eCoresColor: NSColor { self.eCoresColorState.additional as? NSColor ?? NSColor.systemTeal }
-    // core topology is fixed at runtime; cache id -> type once to avoid an O(cores²) lookup per tick
-    private lazy var coreTypeByID: [Int: coreType] = {
-        var map: [Int: coreType] = [:]
-        SystemKit.shared.device.info.cpu?.cores?.forEach { map[Int($0.id)] = $0.type }
-        return map
-    }()
     private var pCoresColorState: SColor = .indigo
     private var pCoresColor: NSColor { self.pCoresColorState.additional as? NSColor ?? NSColor.systemBlue }
     private var sCoresColorState: SColor = .orange
@@ -156,6 +135,9 @@ internal class Popup: PopupWrapper {
     public init(_ module: ModuleType) {
         super.init(module, frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
         
+        self.spacing = 0
+        self.orientation = .vertical
+        
         self.systemColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_systemColor", defaultValue: self.systemColorState.key))
         self.userColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_userColor", defaultValue: self.userColorState.key))
         self.idleColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_idleColor", defaultValue: self.idleColorState.key))
@@ -169,26 +151,26 @@ internal class Popup: PopupWrapper {
         self.lineChartFixedScale = Double(Store.shared.int(key: "\(self.title)_lineChartFixedScale", defaultValue: 100)) / 100
     }
     
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+    
     public override func loadContent() {
-        // Two-column layout: split sections across a left and right column so the popup is roughly
-        // half as tall as the old single stack. Columns are fixed 264pt; the popup is 2×264 + gap.
-        self.makeTwoColumns()
+        self.addSection(self.initDashboard())
+        self.addSection(self.initChart())
+        self.addSection(self.initDetails())
+        self.addSection(self.initAverage())
+        self.addSection(self.initProcesses())
         
-        // Sections in reading order; the balancer decides where the columns split. "Frequency" is
-        // absent on purpose — it only exists once a frequency reading is cached (renderFrequency).
-        self.setSections([
-            self.initDashboard(),
-            self.initChart(),
-            self.initDetails(),
-            self.initFanControl(),
-            self.initAverage(),
-            self.initProcesses()
-        ])
-        self.layoutColumns()
         self.replay(self.frequencyCache, render: self.renderFrequency)
+        
+        self.resizeToFitContent()
     }
     
     public override func unloadContent() {
+        self.temperatureField = nil
+        self.frequencyField = nil
+        self.uptimeField = nil
         self.systemField = nil
         self.userField = nil
         self.idleField = nil
@@ -197,7 +179,6 @@ internal class Popup: PopupWrapper {
         self.eCoresField = nil
         self.pCoresField = nil
         self.sCoresField = nil
-        self.uptimeField = nil
         self.average1Field = nil
         self.average5Field = nil
         self.average15Field = nil
@@ -217,27 +198,12 @@ internal class Popup: PopupWrapper {
         self.lineChart = nil
         self.columnChart = nil
         self.circle = nil
-        self.temperatureCircle = nil
-        self.frequencyCircle = nil
         self.processes = nil
         self.processesView = nil
-        self.fanControlView = nil
-        self.fanBoostSwitches = []
-        self.fanStatusField = nil
-    }
-    
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-    
-    public override func updateLayer() {
-        self.lineChart?.display()
     }
     
     public override func appear() {
         self.uptimeField?.stringValue = self.uptimeValue
-        self.syncFanBoostSwitches()
-        self.refreshFanStatus()
         self.replay(self.loadCache, render: self.renderLoad)
         self.replay(self.temperatureCache, render: self.renderTemperature)
         self.replay(self.frequencyCache, render: self.renderFrequency)
@@ -250,113 +216,98 @@ internal class Popup: PopupWrapper {
         self.processes?.setLock(false)
     }
     
+    public override func updateLayer() {
+        self.lineChart?.display()
+    }
+    
+    // MARK: - Views
+    
     private func initDashboard() -> NSView {
-        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.dashboardHeight))
+        let view: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: Constants.Popup.dashboardHeight))
         view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
+        view.orientation = .horizontal
+        view.distribution = .fillEqually
+        view.spacing = Constants.Popup.margins
+        view.edgeInsets = .init(top: Constants.Popup.margins, left: Constants.Popup.margins, bottom: Constants.Popup.margins, right: Constants.Popup.margins)
         
-        let usageSize = self.dashboardHeight-20
-        let usageX = (view.frame.width - usageSize)/2
+        let chart = PieChartView(drawValue: true, lineWidth: 10)
+        chart.toolTip = localizedString("CPU usage")
+        self.circle = chart
         
-        let usage = NSView(frame: NSRect(x: usageX, y: (view.frame.height - usageSize)/2, width: usageSize, height: usageSize))
-        let temperature = NSView(frame: NSRect(x: (usageX - 50)/2, y: (view.frame.height - 50)/2 - 3, width: 50, height: 50))
-        let frequency = NSView(frame: NSRect(x: (usageX+usageSize) + (usageX - 50)/2, y: 0, width: 50, height: self.dashboardHeight))
+        let details = NSStackView()
+        details.orientation = .vertical
+        details.alignment = .leading
+        details.spacing = Constants.Popup.spacing*2
         
-        self.circle = PieChartView(frame: NSRect(x: 0, y: 0, width: usage.frame.width, height: usage.frame.height), segments: [], drawValue: true)
-        self.circle!.toolTip = localizedString("CPU usage")
-        usage.addSubview(self.circle!)
+        let temperature = PopupDashboardDetailsRow(
+            icon: "thermometer.variable",
+            title: localizedString("Temperature"),
+            dafaultValue: "n/a"
+        )
+        self.temperatureField = temperature.valueView
+        let frequency = PopupDashboardDetailsRow(
+            icon: "waveform.path.ecg",
+            title: localizedString("Frequency"),
+            dafaultValue: "n/a"
+        )
+        self.frequencyField = frequency.valueView
+        let uptime = PopupDashboardDetailsRow(
+            icon: "clock",
+            title: localizedString("Uptime"),
+            dafaultValue: self.uptimeValue
+        )
+        self.uptimeField = uptime.valueView
         
-        self.temperatureCircle = PieChartView(frame: NSRect(x: 0, y: 0, width: temperature.frame.width, height: temperature.frame.height))
-        self.temperatureCircle!.toolTip = localizedString("CPU temperature")
-        (self.temperatureCircle! as NSView).isHidden = true
-        temperature.addSubview(self.temperatureCircle!)
+        details.addArrangedSubview(temperature)
+        details.addArrangedSubview(frequency)
+        details.addArrangedSubview(uptime)
         
-        self.frequencyCircle = PieChartView(frame: NSRect(x: 0, y: 0, width: frequency.frame.width, height: frequency.frame.height))
-        self.frequencyCircle!.toolTip = localizedString("CPU frequency")
-        (self.frequencyCircle! as NSView).isHidden = true
-        frequency.addSubview(self.frequencyCircle!)
-        
-        view.addSubview(temperature)
-        view.addSubview(usage)
-        view.addSubview(frequency)
+        view.addArrangedSubview(chart)
+        view.addArrangedSubview(details)
         
         return view
     }
     
     private func initChart() -> NSView {
-        let view: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.chartHeight))
-        let sectionHeight = view.heightAnchor.constraint(equalToConstant: self.chartHeight)
-        sectionHeight.isActive = true
+        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: 0))
         view.orientation = .vertical
+        view.alignment = .centerX
         view.spacing = Constants.Popup.spacing
-
-        let separator = separatorView(localizedString("Usage history"), origin: NSPoint(x: 0, y: 0), width: Constants.Popup.width)
-
-        let lineChartBase: CGFloat = 70
-        var lineChartHeight: NSLayoutConstraint? = nil
-        let lineChartContainer: NSView = {
-            let box: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: lineChartBase))
-            let h = box.heightAnchor.constraint(equalToConstant: lineChartBase)
-            h.isActive = true
-            lineChartHeight = h
-            box.wantsLayer = true
-            box.layer?.backgroundColor = NSColor.lightGray.withAlphaComponent(0.1).cgColor
-            box.layer?.cornerRadius = Constants.Popup.radius
-
-            let chartFrame = NSRect(x: 1, y: 0, width: box.frame.width - 2, height: box.frame.height)
-            self.lineChart = LineChartView(frame: chartFrame, scale: self.lineChartScale, fixedScale: self.lineChartFixedScale, history: self.chartHistory)
-            self.lineChart?.setColor(self.chartColor)
-            self.lineChart?.autoresizingMask = [.width, .height]
-            box.addSubview(self.lineChart!)
-
-            return box
-        }()
         
+        let separator = separatorView(localizedString("Usage history"), origin: NSPoint(x: 0, y: 0), width: self.frame.width)
         view.addArrangedSubview(separator)
-        view.addArrangedSubview(lineChartContainer)
+        separator.widthAnchor.constraint(equalTo: view.widthAnchor).isActive = true
+        
+        let lineChart = LineChartView(color: self.chartColor, scale: self.lineChartScale, fixedScale: self.lineChartFixedScale, history: self.chartHistory)
+        view.addArrangedSubview(lineChart)
+        lineChart.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -2).isActive = true
+        lineChart.heightAnchor.constraint(equalToConstant: 70).isActive = true
+        self.lineChart = lineChart
         
         if let cores = SystemKit.shared.device.info.cpu?.logicalCores {
-            let barChartContainer: NSView = {
-                let box: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 50))
-                box.heightAnchor.constraint(equalToConstant: box.frame.height).isActive = true
-                box.wantsLayer = true
-                box.layer?.backgroundColor = NSColor.lightGray.withAlphaComponent(0.1).cgColor
-                box.layer?.cornerRadius = 3
-                
-                let chart = ColumnChartView(frame: NSRect(
-                    x: Constants.Popup.spacing,
-                    y: Constants.Popup.spacing,
-                    width: view.frame.width - (Constants.Popup.spacing*2),
-                    height: box.frame.height - (Constants.Popup.spacing*2)
-                ), num: Int(cores))
-                self.columnChart = chart
-                
-                box.addSubview(chart)
-                
-                return box
-            }()
-            view.addArrangedSubview(barChartContainer)
+            let inset = Constants.Popup.spacing
+            let chart = ColumnChartView(num: Int(cores))
+            view.addArrangedSubview(chart)
+            
+            view.setCustomSpacing(view.spacing + inset, after: lineChart)
+            view.edgeInsets.bottom = inset
+            
+            chart.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -2 * inset).isActive = true
+            chart.heightAnchor.constraint(equalToConstant: 50 - 2 * inset).isActive = true
+            
+            self.columnChart = chart
         }
-
-        // The line chart is what soaks up the leftover height when this column comes up short — a
-        // taller graph is a better use of the space than a gap. The per-core bars keep their size.
-        self.setStretchable(view) { [weak self, weak view, weak lineChartContainer] extra in
-            guard let self else { return }
-            sectionHeight.constant = self.chartHeight + extra
-            lineChartHeight?.constant = lineChartBase + extra
-            lineChartContainer?.setFrameSize(NSSize(width: Constants.Popup.width, height: lineChartBase + extra))
-            view?.setFrameSize(NSSize(width: Constants.Popup.width, height: self.chartHeight + extra))
-        }
-
+        
         return view
     }
-
+    
     private func initDetails() -> NSView {
-        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.detailsHeight))
+        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.detailsHeight))
         view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
         let separator = separatorView(localizedString("Details"), origin: NSPoint(
             x: 0,
             y: self.detailsHeight-Constants.Popup.separatorHeight
-        ), width: Constants.Popup.width)
+        ), width: self.frame.width)
         let container: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: view.frame.width, height: separator.frame.origin.y))
         container.orientation = .vertical
         container.spacing = 0
@@ -380,170 +331,16 @@ internal class Popup: PopupWrapper {
             (self.sCoresColorView, _, self.sCoresField) = popupWithColorRow(container, color: self.sCoresColor, title: "\(localizedString("Super cores")):", value: "")
         }
         
-        self.uptimeField = popupRow(container, title: "\(localizedString("Uptime")):", value: self.uptimeValue).1
-        self.uptimeField?.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        
         view.addSubview(separator)
         view.addSubview(container)
         
         return view
     }
     
-    private func initAverage() -> NSView {
-        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.averageHeight))
-        view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
-        let separator = separatorView(localizedString("Average load"), origin: NSPoint(x: 0, y: self.averageHeight-Constants.Popup.separatorHeight), width: Constants.Popup.width)
-        let container: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: view.frame.width, height: separator.frame.origin.y))
-        container.orientation = .vertical
-        container.spacing = 0
-        
-        self.average1Field = popupRow(container, title: "\(localizedString("1 minute")):", value: "").1
-        self.average5Field = popupRow(container, title: "\(localizedString("5 minutes")):", value: "").1
-        self.average15Field = popupRow(container, title: "\(localizedString("15 minutes")):", value: "").1
-        
-        view.addSubview(separator)
-        view.addSubview(container)
-        
-        return view
-    }
-    
-    // MARK: - Fan control (fun-fan-control boost toggle)
-    //
-    // A convenience switch that flips the external `fun-fan-control` daemon between its
-    // temperature curve and forced full speed. It only writes a flag file that the daemon
-    // polls every tick — no root, no SMC access from Stats. The section is hidden unless
-    // fun-fan-control is installed. Path is hardcoded on purpose (personal setup).
-    private var fancurvedDir: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("fancurved")
-    }
-    private var fanBoostURL: URL { self.fancurvedDir.appendingPathComponent("boost") }
-    private var fanStatusURL: URL { self.fancurvedDir.appendingPathComponent("status") }
-    private var isFanControlInstalled: Bool {
-        FileManager.default.fileExists(atPath: self.fancurvedDir.path)
-    }
-    // Current manual level decoded from the boost flag file: nil when the file is absent (curve in
-    // control), otherwise the written percentage. An empty file maps to 100% for backward
-    // compatibility with the original existence-only flag.
-    private var currentFanBoostLevel: Int? {
-        guard let data = try? Data(contentsOf: self.fanBoostURL) else { return nil }
-        let raw = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.isEmpty { return 100 }
-        return Int(raw)
-    }
-
-    private func initFanControl() -> NSView {
-        guard self.isFanControlInstalled else {
-            let v = NSView()
-            self.fanControlView = v
-            return v
-        }
-
-        self.fanBoostSwitches = []
-        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.fanControlHeight))
-        view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
-        let separator = separatorView(localizedString("Fans"), origin: NSPoint(
-            x: 0,
-            y: self.fanControlHeight-Constants.Popup.separatorHeight
-        ), width: Constants.Popup.width)
-        let container: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: view.frame.width, height: separator.frame.origin.y))
-        container.orientation = .vertical
-        container.spacing = 0
-
-        let activeLevel = self.currentFanBoostLevel
-        for item in self.fanControlLevels {
-            let row: NSView = NSView(frame: NSRect(x: 0, y: 0, width: container.frame.width, height: 22))
-            row.heightAnchor.constraint(equalToConstant: row.bounds.height).isActive = true
-
-            let labelView: LabelField = LabelField(frame: NSRect(x: 0, y: (22-16)/2, width: row.frame.width - 60, height: 16), localizedString(item.label))
-
-            let toggle = NSSwitch()
-            toggle.controlSize = .mini
-            toggle.tag = item.level
-            toggle.state = activeLevel == item.level ? .on : .off
-            toggle.target = self
-            toggle.action = #selector(self.toggleFanBoost)
-            toggle.sizeToFit()
-            toggle.frame = NSRect(x: row.frame.width - toggle.frame.width - 4, y: (22-toggle.frame.height)/2, width: toggle.frame.width, height: toggle.frame.height)
-            toggle.autoresizingMask = [.minXMargin]
-            self.fanBoostSwitches.append(toggle)
-
-            row.addSubview(labelView)
-            row.addSubview(toggle)
-            container.addArrangedSubview(row)
-        }
-
-        // Live readout of the actual applied speed (published by the daemon). Explains the floor:
-        // if you picked 25% but it's hot, this shows the higher speed the curve is really running.
-        let (_, statusValue, _) = popupRow(container, title: localizedString("Current speed"), value: "—")
-        self.fanStatusField = statusValue
-        self.refreshFanStatus()
-
-        view.addSubview(separator)
-        view.addSubview(container)
-        self.fanControlView = view
-        return view
-    }
-
-    // Read the daemon's live status file and show current fan RPM + effective %. Cheap — a ~20-byte
-    // read on the popup's existing per-tick heartbeat, only while visible. Missing/stale (daemon not
-    // reporting) → "—". Format written by the daemon: "<pct> <rpm0,rpm1,…> <driver>".
-    private func refreshFanStatus() {
-        guard let field = self.fanStatusField else { return }
-        guard let data = try? Data(contentsOf: self.fanStatusURL),
-              let mtime = try? self.fanStatusURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-              Date().timeIntervalSince(mtime) < 6 else {
-            field.stringValue = "—"
-            return
-        }
-        let parts = String(decoding: data, as: UTF8.self).split(separator: " ")
-        guard parts.count >= 2, let pct = Int(parts[0]) else {
-            field.stringValue = "—"
-            return
-        }
-        let rpms = parts[1].split(separator: ",").compactMap { Int($0) }
-        let rpmStr: String
-        if rpms.isEmpty {
-            rpmStr = ""
-        } else if rpms.allSatisfy({ $0 == rpms[0] }) {
-            rpmStr = "\(rpms[0])"
-        } else {
-            rpmStr = rpms.map(String.init).joined(separator: "/")
-        }
-        field.stringValue = rpmStr.isEmpty ? "\(pct)%" : "\(rpmStr) rpm · \(pct)%"
-    }
-
-    // Reflect the flag file onto the switches: at most one is on, matching the written level; none
-    // when the file is absent or holds an unrecognised value.
-    private func syncFanBoostSwitches() {
-        let level = self.currentFanBoostLevel
-        for toggle in self.fanBoostSwitches {
-            toggle.state = toggle.tag == level ? .on : .off
-        }
-    }
-
-    // Single-select with clear: turning a level on writes it and switches the others off; turning
-    // the active one off removes the flag file, handing control back to the temperature curve.
-    @objc private func toggleFanBoost(_ sender: NSSwitch) {
-        let fm = FileManager.default
-        if sender.state == .on {
-            for toggle in self.fanBoostSwitches where toggle !== sender {
-                toggle.state = .off
-            }
-            try? fm.createDirectory(at: self.fancurvedDir, withIntermediateDirectories: true)
-            try? Data("\(sender.tag)".utf8).write(to: self.fanBoostURL)
-        } else {
-            try? fm.removeItem(at: self.fanBoostURL)
-        }
-        // Snappy feedback: re-read now (the daemon republishes the new speed within a tick, and the
-        // per-load heartbeat keeps it current after that).
-        self.refreshFanStatus()
-    }
-
     private func initFrequency() -> NSView {
-        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.frequencyHeight))
+        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.frequencyHeight))
         view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
-        let separator = separatorView(localizedString("Frequency"), origin: NSPoint(x: 0, y: self.frequencyHeight-Constants.Popup.separatorHeight), width: Constants.Popup.width)
+        let separator = separatorView(localizedString("Frequency"), origin: NSPoint(x: 0, y: self.frequencyHeight-Constants.Popup.separatorHeight), width: self.frame.width)
         let container: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: view.frame.width, height: separator.frame.origin.y))
         container.orientation = .vertical
         container.spacing = 0
@@ -568,21 +365,38 @@ internal class Popup: PopupWrapper {
         return view
     }
     
+    private func initAverage() -> NSView {
+        let view = NSStackView()
+        view.orientation = .vertical
+        view.spacing = Constants.Popup.spacing
+        
+        let separator = separatorView(localizedString("Average load"), width: self.frame.width)
+        view.addArrangedSubview(separator)
+        separator.widthAnchor.constraint(equalTo: view.widthAnchor).isActive = true
+        
+        let blocks = PopupValuesBlocks()
+        self.average1Field = blocks.addBlock(title: localizedString("1 minute"))
+        self.average5Field = blocks.addBlock(title: localizedString("5 minutes"))
+        self.average15Field = blocks.addBlock(title: localizedString("15 minutes"))
+        view.addArrangedSubview(blocks)
+        blocks.widthAnchor.constraint(equalTo: view.widthAnchor).isActive = true
+        
+        return view
+    }
+    
     private func initProcesses() -> NSView {
         if self.numberOfProcesses == 0 {
             let v = NSView()
+            v.heightAnchor.constraint(equalToConstant: 0).isActive = true
             self.processesView = v
             return v
         }
         
-        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.processesHeight))
-        // Without this the section has no height as far as auto layout is concerned: the column
-        // treats it as empty and its frame-positioned rows spill from the bottom edge upwards,
-        // leaving a hole above them.
+        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.processesHeight))
         view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
-        let separator = separatorView(localizedString("Top processes"), origin: NSPoint(x: 0, y: self.processesHeight-Constants.Popup.separatorHeight), width: Constants.Popup.width)
+        let separator = separatorView(localizedString("Top processes"), origin: NSPoint(x: 0, y: self.processesHeight-Constants.Popup.separatorHeight), width: self.frame.width)
         let container: ProcessesView = ProcessesView(
-            frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: separator.frame.origin.y),
+            frame: NSRect(x: 0, y: 0, width: self.frame.width, height: separator.frame.origin.y),
             values: [(localizedString("Usage"), nil)],
             n: self.numberOfProcesses
         )
@@ -595,20 +409,15 @@ internal class Popup: PopupWrapper {
         return view
     }
     
+    // MARK: - Updates
+    
     public func loadCallback(_ value: CPU_Load) {
         let date = Date()
         self.apply(value, to: self.loadCache, render: self.renderLoad)
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+        DispatchQueue.main.async {
             let sample = DoubleValue(value.totalUsage, at: date)
             self.chartHistory.append(sample)
             self.lineChart?.historyUpdated()
-            // This callback arrives on a background reader thread. NSView.window and NSTextField
-            // mutation must happen on the main thread — off-main, self.window reads nil so the
-            // status never refreshed after appear().
-            if self.window?.isVisible == true {
-                self.refreshFanStatus()
-            }
         }
     }
     
@@ -624,7 +433,7 @@ internal class Popup: PopupWrapper {
             ColorValue(value.userLoad, color: self.userColor)
         ])
         self.circle?.setNonActiveSegmentColor(self.idleColor)
-        self.circle?.needsDisplay = true
+        self.circle?.display()
         
         if let field = self.eCoresField, let usage = value.usageECores {
             field.stringValue = "\(Int(usage * 100))%"
@@ -637,10 +446,10 @@ internal class Popup: PopupWrapper {
         }
         
         var usagePerCore: [ColorValue] = []
-        if !self.coreTypeByID.isEmpty {
+        if let cores = SystemKit.shared.device.info.cpu?.cores, !cores.isEmpty {
             for i in 0..<value.usagePerCore.count {
-                let type = self.coreTypeByID[i]
-                let color = type == .efficiency ? self.eCoresColor : type == .super ? self.sCoresColor : self.pCoresColor
+                let core = cores.first(where: { $0.id == i })
+                let color = core?.type == .efficiency ? self.eCoresColor : core?.type == .super ? self.sCoresColor : self.pCoresColor
                 usagePerCore.append(ColorValue(value.usagePerCore[i], color: color))
             }
         } else {
@@ -649,65 +458,36 @@ internal class Popup: PopupWrapper {
             }
         }
         self.columnChart?.setValues(usagePerCore)
-        self.columnChart?.needsDisplay = true
-
-        self.lineChart?.needsDisplay = true
+        self.columnChart?.display()
+        
+        self.lineChart?.display()
     }
     
     public func temperatureCallback(_ value: Double?) {
-        guard let value else { return }
         self.apply(value, to: self.temperatureCache, render: self.renderTemperature)
     }
     
-    private func renderTemperature(_ value: Double) {
-        if let view = self.temperatureCircle, (view as NSView).isHidden {
-            view.isHidden = false
-        }
-        
-        self.temperatureCircle?.toolTip = "\(localizedString("CPU temperature")): \(temperature(value))"
-        self.temperatureCircle?.setValue(value/100)
-        self.temperatureCircle?.setText(temperature(value))
-        self.temperatureCircle?.needsDisplay = true
+    private func renderTemperature(_ value: Double?) {
+        self.temperatureField?.stringValue = value.map { temperature($0) } ?? "—"
     }
     
     public func frequencyCallback(_ value: CPU_Frequency?) {
-        guard let value else { return }
         self.apply(value, to: self.frequencyCache, render: self.renderFrequency)
     }
     
-    private func renderFrequency(_ value: CPU_Frequency) {
+    private func renderFrequency(_ value: CPU_Frequency?) {
+        self.frequencyField?.stringValue = value?.value.map { "\(($0/1000).rounded(toPlaces: 2)) GHz" } ?? "—"
+        
         if self.coresFreqField == nil {
-            // Canonical order: after the fan-control section, before "Average load".
-            self.insertSection(self.initFrequency(), at: 4)
-            self.layoutColumns()
-        }
-        if let view = self.frequencyCircle, (view as NSView).isHidden {
-            view.isHidden = false
+            guard let value, value.value != nil || value.eCore != nil || value.pCore != nil || value.sCore != nil else { return }
+            self.addSection(self.initFrequency(), at: 3)
+            self.resizeToFitContent()
         }
         
-        if let v = value.value {
-            if v > self.maxFreq {
-                self.maxFreq = v
-            }
-            
-            self.coresFreqField?.stringValue = "\(Int(v)) MHz"
-            if let circle = self.frequencyCircle {
-                circle.setValue((100*v)/self.maxFreq)
-                circle.setText("\((v/1000).rounded(toPlaces: 2))")
-                circle.toolTip = "\(localizedString("CPU frequency")): \(Int(v)) MHz - \(((100*v)/self.maxFreq).rounded(toPlaces: 2))%"
-                circle.needsDisplay = true
-            }
-        }
-        
-        if let v = value.eCore {
-            self.eCoresFreqField?.stringValue = "\(Int(v)) MHz"
-        }
-        if let v = value.pCore {
-            self.pCoresFreqField?.stringValue = "\(Int(v)) MHz"
-        }
-        if let v = value.sCore {
-            self.sCoresFreqField?.stringValue = "\(Int(v)) MHz"
-        }
+        self.coresFreqField?.stringValue = value?.value.map { "\(Int($0)) MHz" } ?? "—"
+        self.eCoresFreqField?.stringValue = value?.eCore.map { "\(Int($0)) MHz" } ?? "—"
+        self.pCoresFreqField?.stringValue = value?.pCore.map { "\(Int($0)) MHz" } ?? "—"
+        self.sCoresFreqField?.stringValue = value?.sCore.map { "\(Int($0)) MHz" } ?? "—"
     }
     
     public func processCallback(_ list: [TopProcess]?) {
@@ -729,15 +509,12 @@ internal class Popup: PopupWrapper {
         
         DispatchQueue.main.async(execute: {
             guard self.contentLoaded else { return }
-            if let old = self.processesView {
-                self.removeSection(old)
-                old.removeFromSuperview()
-            }
+            self.processesView?.removeFromSuperview()
             self.processesView = nil
             self.processes = nil
-            self.appendSection(self.initProcesses())
+            self.addSection(self.initProcesses())
             self.processCache.initialized = false
-            self.layoutColumns()
+            self.resizeToFitContent()
         })
     }
     
