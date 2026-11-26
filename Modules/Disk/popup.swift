@@ -13,13 +13,14 @@ import Cocoa
 import Kit
 
 internal class Popup: PopupWrapper {
-    private var chartHistory: [String: NetworkChartData] = [:]
+    private var driveHistories: [String: NetworkChartData] = [:]
+    private var chartHistory: Int = 180
     private var mainColorState: SColor = .secondBlue
     private var mainColor: NSColor { self.mainColorState.additional as? NSColor ?? NSColor.systemBlue }
     private var readColorState: SColor = .secondBlue
-    private var readColor: NSColor { self.readColorState.additional as? NSColor ?? NSColor.systemRed }
+    private var readColor: NSColor { self.readColorState.additional as? NSColor ?? NSColor.systemBlue }
     private var writeColorState: SColor = .secondRed
-    private var writeColor: NSColor { self.writeColorState.additional as? NSColor ?? NSColor.systemBlue }
+    private var writeColor: NSColor { self.writeColorState.additional as? NSColor ?? NSColor.systemRed }
     private var reverseOrderState: Bool = false
     private var base: DataSizeBase {
         DataSizeBase(rawValue: Store.shared.string(key: "\(self.title)_base", defaultValue: DataSizeBase.byte.rawValue)) ?? .byte
@@ -28,14 +29,23 @@ internal class Popup: PopupWrapper {
         networkSpeedUnit(from: Store.shared.string(key: "\(self.title)_speedUnit", defaultValue: NetworkSpeedUnitAuto)).key
     }
     
-    private var disks: NSStackView = {
-        let view = NSStackView()
-        view.spacing = Constants.Popup.margins
-        view.orientation = .vertical
-        return view
-    }()
+    private weak var circle: PieChartView?
+    
+    private weak var freeField: NSTextField?
+    private weak var usedField: NSTextField?
+    private weak var readField: NSTextField?
+    private weak var writeField: NSTextField?
+    
+    private weak var chart: NetworkChartView?
+    private let activityHistory = NetworkChartData(capacity: 180)
+    
+    private weak var disks: NSStackView?
+    private var diskViews: [DiskView] {
+        self.disks?.arrangedSubviews.compactMap { $0 as? DiskView } ?? []
+    }
     
     private let processesCache = PopupCache<[Disk_process]>()
+    private var mainDiskID: String?
     private var capacity: Disks?
     private var activity: Disks?
     private var settingsLoaded: Bool = false
@@ -48,7 +58,7 @@ internal class Popup: PopupWrapper {
     }
     private var processes: ProcessesView? = nil
     private var processesView: NSView? = nil
-
+    
     private let settingsSection = PreferencesSection(title: localizedString("Drives"))
     private var lastList: [String] = []
     private var smartValues: [String: smart_t] = [:]
@@ -56,121 +66,210 @@ internal class Popup: PopupWrapper {
     public init(_ module: ModuleType) {
         super.init(module, frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
         
+        self.orientation = .vertical
+        self.distribution = .fill
+        self.spacing = 0
+        
+        self.chartHistory = Store.shared.int(key: "\(self.title)_chartHistory", defaultValue: self.chartHistory)
+        self.activityHistory.resize(self.chartHistory)
         self.mainColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_mainColor", defaultValue: self.mainColorState.key))
         self.readColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_readColor", defaultValue: self.readColorState.key))
         self.writeColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_writeColor", defaultValue: self.writeColorState.key))
         self.reverseOrderState = Store.shared.bool(key: "\(self.title)_reverseOrder", defaultValue: self.reverseOrderState)
     }
     
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+    
     public override func loadContent() {
-        // Two-column layout: split sections across a left and right column so the popup is roughly
-        // half as tall as the old single stack. Columns are fixed 264pt; the popup is 2×264 + gap.
-        self.makeTwoColumns()
-
-        _ = self.initProcesses()
-        if let capacity = self.capacity { self.capacityCallback(capacity) }
-        self.rebuildSections()
-        self.layoutColumns()
+        self.addSection(self.initDashboard())
+        self.addSection(self.initChart())
+        self.addSection(self.initDisks())
+        self.addSection(self.initProcesses())
+        if let capacity = self.capacity { self.capacityCallback(capacity, mainDiskID: self.mainDiskID) }
+        
+        self.resizeToFitContent()
     }
     
     public override func unloadContent() {
-        self.disks.subviews.forEach { $0.removeFromSuperview() }
+        self.disks = nil
         self.processes = nil
         self.processesView = nil
+    }
+    
+    public override func appear() {
+        self.replay(self.processesCache, render: self.renderProcesses)
+        self.diskViews.forEach { $0.appear() }
     }
     
     public override func disappear() {
         self.processes?.setLock(false)
     }
     
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    // MARK: - Views
+    
+    private func initDashboard() -> NSView {
+        let view: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: Constants.Popup.dashboardHeight))
+        view.heightAnchor.constraint(greaterThanOrEqualToConstant: view.bounds.height).isActive = true
+        view.orientation = .horizontal
+        view.distribution = .fillEqually
+        view.spacing = Constants.Popup.margins
+        view.edgeInsets = .init(top: Constants.Popup.margins, left: Constants.Popup.margins, bottom: Constants.Popup.margins, right: Constants.Popup.margins)
+        
+        let chart = PieChartView(drawValue: true, lineWidth: 10)
+        chart.toolTip = localizedString("Disk usage")
+        self.circle = chart
+        
+        let details = NSStackView()
+        details.orientation = .vertical
+        details.alignment = .leading
+        details.spacing = Constants.Popup.spacing*2
+        
+        let free = PopupDashboardDetailsRow(
+            icon: "circle",
+            title: localizedString("Free"),
+            dafaultValue: "n/a"
+        )
+        self.freeField = free.valueView
+        let used = PopupDashboardDetailsRow(
+            icon: "circle.fill",
+            title: localizedString("Used"),
+            dafaultValue: "n/a"
+        )
+        self.usedField = used.valueView
+        let read = PopupDashboardDetailsRow(
+            icon: "arrow.down",
+            title: localizedString("Read"),
+            dafaultValue: "n/a"
+        )
+        self.readField = read.valueView
+        let write = PopupDashboardDetailsRow(
+            icon: "arrow.up",
+            title: localizedString("Write"),
+            dafaultValue: "n/a"
+        )
+        self.writeField = write.valueView
+        
+        details.addArrangedSubview(free)
+        details.addArrangedSubview(used)
+        details.addArrangedSubview(write)
+        details.addArrangedSubview(read)
+        
+        view.addArrangedSubview(chart)
+        view.addArrangedSubview(details)
+        
+        return view
     }
     
-    // Reading order: the stack of drive cards, then one SMART block per drive, then top processes.
-    // Rebuilt whenever the drive list or the processes section changes.
-    private func rebuildSections() {
-        var list: [NSView] = [self.disks]
-        list.append(contentsOf: self.disks.subviews.compactMap({ ($0 as? DiskView)?.smartView }))
-        if let processes = self.processesView {
-            list.append(processes)
-        }
-        self.setSections(list)
-    }
-
-    private func initProcesses() -> NSView {
-        if self.numberOfProcesses == 0 {
-            let v = NSView()
-            self.processesView = v
-            return v
-        }
-        
-        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.processesHeight))
-        // Without this the section has no height as far as auto layout is concerned: the column
-        // treats it as empty and its frame-positioned rows spill from the bottom edge upwards,
-        // leaving a hole above them.
+    private func initChart() -> NSView {
+        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: 90 + Constants.Popup.separatorHeight))
         view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
-        let separator = separatorView(localizedString("Top processes"), origin: NSPoint(x: 0, y: self.processesHeight-Constants.Popup.separatorHeight), width: Constants.Popup.width)
+        
+        let separator = separatorView(localizedString("Usage history"), origin: NSPoint(x: 0, y: 90), width: self.frame.width)
+        
+        let chart = NetworkChartView(
+            frame: NSRect(x: 0, y: 1, width: view.frame.width, height: separator.frame.origin.y - 2),
+            num: self.chartHistory, outColor: self.writeColor, inColor: self.readColor, history: self.activityHistory
+        )
+        self.chart = chart
+        view.isHidden = self.mainDiskID == nil
+        
+        view.addSubview(separator)
+        view.addSubview(chart)
+        
+        return view
+    }
+    
+    private func initDisks() -> NSView {
+        let view = NSStackView()
+        view.orientation = .vertical
+        view.spacing = Constants.Popup.margins
+        
+        let separator = separatorView(localizedString("Disks"), width: self.frame.width)
+        view.addArrangedSubview(separator)
+        separator.widthAnchor.constraint(equalTo: view.widthAnchor).isActive = true
+        
+        self.disks = view
+        return view
+    }
+    
+    private func initProcesses() -> NSView {
+        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.processesHeight))
+        view.heightAnchor.constraint(equalToConstant: view.frame.height).isActive = true
+        self.processesView = view
+        guard self.numberOfProcesses != 0 else { return view }
+        
+        let separator = separatorView(localizedString("Top processes"), origin: NSPoint(x: 0, y: self.processesHeight-Constants.Popup.separatorHeight), width: self.frame.width)
         let container: ProcessesView = ProcessesView(
-            frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: separator.frame.origin.y),
-            values: [(localizedString("Read"), self.readColor), (localizedString("Write"), self.writeColor)],
+            frame: NSRect(x: 0, y: 0, width: self.frame.width, height: separator.frame.origin.y),
+            values: [(localizedString("Usage"), nil)],
             n: self.numberOfProcesses
         )
         self.processes = container
+        
         view.addSubview(separator)
         view.addSubview(container)
-        self.processesView = view
+        
         return view
     }
     
     // MARK: - callbacks
     
-    public override func appear() {
-        self.replay(self.processesCache, render: self.renderProcesses)
-        self.disks.subviews.compactMap { $0 as? DiskView }.forEach { $0.appear() }
-    }
-    
-    internal func capacityCallback(_ value: Disks) {
+    internal func capacityCallback(_ value: Disks, mainDiskID: String?) {
+        if self.mainDiskID != mainDiskID {
+            self.mainDiskID = mainDiskID
+            self.activityHistory.clear()
+            self.chart?.historyUpdated()
+        }
         self.capacity = value
         let keys = Set(value.array.map { $0.uuid })
-        self.chartHistory = self.chartHistory.filter { keys.contains($0.key) }
+        
+        self.driveHistories = self.driveHistories.filter { keys.contains($0.key) }
+        
         if self.settingsLoaded { self.updateSettings(value) }
-        guard self.contentLoaded else { return }
+        guard self.contentLoaded, let disks = self.disks else { return }
+        
+        self.chart?.superview?.isHidden = mainDiskID == nil
+        let mainDisk = value.first(where: { $0.uuid == mainDiskID && $0.size > 0 && $0.free >= 0 })
+        let percentage = mainDisk?.percentage ?? 0
+        
+        self.circle?.alphaValue = mainDisk == nil ? 0 : 1
+        self.circle?.setValue(percentage)
+        self.circle?.setSegments([ColorValue(percentage, color: self.mainColor)])
+        
+        self.freeField?.stringValue = mainDisk.map { DiskSize(min($0.free, $0.size)).getReadableMemory() } ?? "n/a"
+        self.usedField?.stringValue = mainDisk.map { DiskSize(max($0.size - $0.free, 0)).getReadableMemory() } ?? "n/a"
+        self.updateDashboardActivity()
+        
+        let drives = value.array.filter { $0.uuid != mainDiskID && $0.popupState }
+        disks.isHidden = drives.isEmpty
         defer {
-            let h = self.disks.subviews.map({ $0.bounds.height + self.disks.spacing }).reduce(0, +) - self.disks.spacing
-            if h > 0 && self.disks.frame.size.height != h {
-                self.disks.setFrameSize(NSSize(width: Constants.Popup.width, height: h))
-            } else if h < 0 && self.disks.frame.size.height != 0 {
-                self.disks.setFrameSize(NSSize(width: Constants.Popup.width, height: 0))
-            }
-            // Unconditional: a drive appearing or leaving changes the section list even when the
-            // stack of cards happens to keep its height.
-            self.rebuildSections()
-            self.layoutColumns()
+            self.resizeToFitContent()
             self.lastList = value.array.compactMap{ $0.uuid }
         }
         
-        self.disks.subviews.filter{ $0 is DiskView }.map{ $0 as! DiskView }.forEach { (v: DiskView) in
-            if !value.array.filter({ $0.popupState }).map({$0.uuid}).contains(v.uuid) {
+        self.diskViews.forEach { (v: DiskView) in
+            if !drives.contains(where: { $0.uuid == v.uuid }) {
                 v.removeFromSuperview()
             }
         }
-        value.array.filter({ $0.popupState }).forEach { (drive: drive) in
-            if let view = self.disks.subviews.filter({ $0 is DiskView }).map({ $0 as! DiskView }).first(where: { $0.uuid == drive.uuid }) {
+        drives.forEach { (drive: drive) in
+            if let view = self.diskViews.first(where: { $0.uuid == drive.uuid }) {
                 view.update(drive)
             } else {
-                let history = self.chartHistory[drive.uuid] ?? NetworkChartData(capacity: 30)
-                self.chartHistory[drive.uuid] = history
+                let history = self.driveHistories[drive.uuid] ?? NetworkChartData(capacity: 30)
+                self.driveHistories[drive.uuid] = history
                 let view = DiskView(
                     width: Constants.Popup.width,
                     drive: drive,
                     history: history,
-                    resize: self.layoutColumns
+                    resize: self.resizeToFitContent
                 )
                 if let activity = self.activity?.first(where: { $0.uuid == drive.uuid }) {
                     view.updateStats(stats: activity.activity)
                 }
-                self.disks.addArrangedSubview(view)
+                disks.addArrangedSubview(view)
                 if let smart = self.smartValues[drive.uuid] {
                     view.updateSMART(smart)
                 }
@@ -198,16 +297,29 @@ internal class Popup: PopupWrapper {
         self.lastList = value.array.compactMap{ $0.uuid }
     }
     
+    private func updateDashboardActivity() {
+        let activity = self.activity?.first(where: { $0.uuid == self.mainDiskID })?.activity
+        self.readField?.stringValue = activity.map { Units(bytes: $0.read).getReadableSpeed(base: self.base, unit: self.speedUnit) } ?? "n/a"
+        self.writeField?.stringValue = activity.map { Units(bytes: $0.write).getReadableSpeed(base: self.base, unit: self.speedUnit) } ?? "n/a"
+    }
+    
     internal func activityCallback(_ value: Disks) {
         self.activity = value
         let date = Date()
         value.forEach { drive in
-            let history = self.chartHistory[drive.uuid] ?? NetworkChartData(capacity: 30)
-            self.chartHistory[drive.uuid] = history
-            history.append(upload: Double(drive.activity.write), download: Double(drive.activity.read), at: date)
+            let history = self.driveHistories[drive.uuid] ?? NetworkChartData(capacity: 30)
+            self.driveHistories[drive.uuid] = history
+            let write = Double(drive.activity.write)
+            let read = Double(drive.activity.read)
+            history.append(upload: write, download: read, at: date)
+            if drive.uuid == self.mainDiskID {
+                self.activityHistory.append(upload: write, download: read, at: date)
+            }
         }
         guard self.contentLoaded else { return }
-        let views = self.disks.subviews.filter{ $0 is DiskView }.map{ $0 as! DiskView }
+        self.chart?.historyUpdated()
+        self.updateDashboardActivity()
+        let views = self.diskViews
         value.reversed().forEach { (drive: drive) in
             if let view = views.first(where: { $0.uuid == drive.uuid }) {
                 view.updateStats(stats: drive.activity)
@@ -222,7 +334,7 @@ internal class Popup: PopupWrapper {
             }
         }
         
-        let views = self.disks.subviews.filter{ $0 is DiskView }.map{ $0 as! DiskView }
+        let views = self.diskViews
         views.forEach { (v: DiskView) in
             if let smart = self.smartValues[v.uuid] {
                 v.updateSMART(smart)
@@ -253,10 +365,9 @@ internal class Popup: PopupWrapper {
             self.processesView?.removeFromSuperview()
             self.processesView = nil
             self.processes = nil
-            _ = self.initProcesses()
-            self.rebuildSections()
+            self.addSection(self.initProcesses())
             self.processesCache.initialized = false
-            self.layoutColumns()
+            self.resizeToFitContent()
         })
     }
     
@@ -293,6 +404,11 @@ internal class Popup: PopupWrapper {
         ]))
         
         view.addArrangedSubview(PreferencesSection([
+            PreferencesRow(localizedString("Chart history"), component: self.selectView(
+                action: #selector(self.toggleChartHistory),
+                items: LineChartHistory,
+                selected: "\(self.chartHistory)"
+            )),
             PreferencesRow(localizedString("Reverse order"), component: self.switchView(
                 action: #selector(self.toggleReverseOrder),
                 state: self.reverseOrderState
@@ -316,9 +432,10 @@ internal class Popup: PopupWrapper {
         guard let key = sender.representedObject as? String else { return }
         self.writeColorState = SColor.fromString(key, defaultValue: self.writeColorState)
         Store.shared.set(key: "\(self.title)_writeColor", value: self.writeColorState.key)
+        self.chart?.setColors(out: self.writeColor)
         if let color = self.writeColorState.additional as? NSColor {
             self.processes?.setColor(1, color)
-            for view in self.disks.subviews.filter({ $0 is DiskView }).map({ $0 as! DiskView }) {
+            for view in self.diskViews {
                 view.setChartColor(write: color)
             }
         }
@@ -327,16 +444,24 @@ internal class Popup: PopupWrapper {
         guard let key = sender.representedObject as? String else { return }
         self.readColorState = SColor.fromString(key, defaultValue: self.readColorState)
         Store.shared.set(key: "\(self.title)_readColor", value: self.readColorState.key)
+        self.chart?.setColors(in: self.readColor)
         if let color = self.readColorState.additional as? NSColor {
             self.processes?.setColor(0, color)
-            for view in self.disks.subviews.filter({ $0 is DiskView }).map({ $0 as! DiskView }) {
+            for view in self.diskViews {
                 view.setChartColor(read: color)
             }
         }
     }
+    @objc private func toggleChartHistory(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String, let value = Int(key) else { return }
+        self.chartHistory = value
+        self.activityHistory.resize(value)
+        Store.shared.set(key: "\(self.title)_chartHistory", value: value)
+        self.chart?.reinit(value)
+    }
     @objc private func toggleReverseOrder(_ sender: NSControl) {
         self.reverseOrderState = controlState(sender)
-        for view in self.disks.subviews.filter({ $0 is DiskView }).map({ $0 as! DiskView }) {
+        for view in self.diskViews {
             view.setChartReverseOrder(self.reverseOrderState)
         }
         Store.shared.set(key: "\(self.title)_reverseOrder", value: self.reverseOrderState)
@@ -361,8 +486,6 @@ internal class DiskView: NSStackView {
     private var barView: BarChartView
     private var legendView: LegendView
     private var detailsView: DetailsView
-    /// Built here because the drive owns the data, but hosted by the popup as its own section.
-    internal let smartView: SmartView
     
     private var detailsState: Bool {
         get { Store.shared.bool(key: "\(self.uuid)_details", defaultValue: false) }
@@ -390,9 +513,7 @@ internal class DiskView: NSStackView {
         }
         self.legendView = LegendView(width: innerWidth, id: "\(d.mediaName)_\(d.path?.absoluteString ?? "")", size: d.size, free: d.free)
         self.detailsView = DetailsView(width: innerWidth, details: d)
-        self.smartView = SmartView(width: width)
-
-
+        
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
         
         self.widthAnchor.constraint(equalToConstant: width).isActive = true
@@ -406,10 +527,8 @@ internal class DiskView: NSStackView {
         self.nameView.detailsCallback = { [weak self] in
             guard let s = self else { return }
             s.detailsState = !s.detailsState
-            s.smartView.setVisible(s.detailsState)
             s.toggleDetails()
         }
-        self.smartView.setVisible(self.detailsState)
         
         self.addArrangedSubview(self.nameView)
         self.addArrangedSubview(self.chartView)
@@ -437,14 +556,13 @@ internal class DiskView: NSStackView {
     }
     
     public func updateSMART(_ smart: smart_t?) {
-        self.smartView.update(smart: smart)
+        self.detailsView.update(smart: smart)
     }
     
     public func appear() {
         self.chartView.appear()
         self.legendView.appear()
         self.detailsView.appear()
-        self.smartView.appear()
     }
     
     public func updateStats(stats: stats) {
@@ -789,12 +907,26 @@ private class LegendView: NSView {
 }
 
 internal class DetailsView: NSStackView {
+    private var smartHeight: CGFloat {
+        get { (22*8) + Constants.Popup.separatorHeight }
+    }
+    
     private var totalReadValueField: ValueField?
     private var totalWrittenValueField: ValueField?
     private var fileSystemValueField: ValueField?
     private var connectionTypeValueField: ValueField?
     
+    private var smartTotalReadValueField: ValueField?
+    private var smartTotalWrittenValueField: ValueField?
+    private var temperatureValueField: ValueField?
+    private var healthValueField: ValueField?
+    private var powerCyclesValueField: ValueField?
+    private var powerOnHoursValueField: ValueField?
+    private var criticalWarningValueField: ValueField?
+    private var availableSpareValueField: ValueField?
+    
     private let statsCache = PopupCache<stats>()
+    private let smartCache = PopupCache<smart_t>()
     
     public init(width: CGFloat, details: drive? = nil) {
         super.init(frame: CGRect(x: 0, y: 0, width: width, height: 0))
@@ -804,6 +936,7 @@ internal class DetailsView: NSStackView {
         self.spacing = 0
         
         self.addArrangedSubview(self.initSpeed())
+        self.addArrangedSubview(self.initSmart())
         
         if let details {
             self.update(details: details)
@@ -855,58 +988,15 @@ internal class DetailsView: NSStackView {
         return view
     }
     
-    public func update(stats: stats) {
-        self.statsCache.apply(stats, visible: self.window?.isVisible ?? false, render: self.renderStats)
-    }
-
-    private func renderStats(_ stats: stats) {
-        self.totalReadValueField?.stringValue = Units(bytes: stats.readBytes).getReadableMemory()
-        self.totalReadValueField?.toolTip = "\(stats.readBytes / (512 * 1000))"
-        self.totalWrittenValueField?.stringValue = Units(bytes: stats.writeBytes).getReadableMemory()
-        self.totalWrittenValueField?.toolTip = "\(stats.writeBytes / (512 * 1000))"
-    }
-
-    public func update(details d: drive) {
-        self.fileSystemValueField?.stringValue = d.fileSystem.isEmpty ? localizedString("Unknown") : d.fileSystem.uppercased()
-        self.connectionTypeValueField?.stringValue = d.connectionType.isEmpty ? localizedString("Unknown") : d.connectionType
-    }
-
-    public func appear() {
-        self.statsCache.replay(render: self.renderStats)
-    }
-}
-
-// SMART is its own popup section rather than part of the drive card: folded into the card it made
-// the left column tower over everything else, and the balancer had nothing to work with.
-internal class SmartView: NSView {
-    private var naturalHeight: CGFloat { (22*8) + Constants.Popup.separatorHeight }
-
-    private var smartTotalReadValueField: ValueField?
-    private var smartTotalWrittenValueField: ValueField?
-    private var temperatureValueField: ValueField?
-    private var healthValueField: ValueField?
-    private var powerCyclesValueField: ValueField?
-    private var powerOnHoursValueField: ValueField?
-    private var criticalWarningValueField: ValueField?
-    private var availableSpareValueField: ValueField?
-
-    private let smartCache = PopupCache<smart_t>()
-    private var heightConstraint: NSLayoutConstraint?
-
-    public init(width: CGFloat) {
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
-
-        let h = self.naturalHeight
-        self.setFrameSize(NSSize(width: width, height: h))
-        let constraint = self.heightAnchor.constraint(equalToConstant: h)
-        constraint.isActive = true
-        self.heightConstraint = constraint
-
-        let separator = separatorView("SMART", origin: NSPoint(x: 0, y: h-Constants.Popup.separatorHeight), width: width)
-        let container: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: width, height: separator.frame.origin.y))
+    private func initSmart() -> NSView {
+        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.smartHeight))
+        view.widthAnchor.constraint(equalToConstant: view.bounds.width).isActive = true
+        view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
+        let separator = separatorView("SMART", origin: NSPoint(x: 0, y: self.smartHeight-Constants.Popup.separatorHeight), width: self.frame.width)
+        let container: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: view.frame.width, height: separator.frame.origin.y))
         container.orientation = .vertical
         container.spacing = 0
-
+        
         self.smartTotalReadValueField = popupRow(container, title: "\(localizedString("Total read")):", value: "0 KB").1
         self.smartTotalWrittenValueField = popupRow(container, title: "\(localizedString("Total written")):", value: "0 KB").1
         self.temperatureValueField = popupRow(container, title: "\(localizedString("Temperature")):", value: "\(temperature(0))").1
@@ -915,35 +1005,38 @@ internal class SmartView: NSView {
         self.powerOnHoursValueField = popupRow(container, title: "\(localizedString("Power on hours")):", value: "0").1
         self.criticalWarningValueField = popupRow(container, title: "\(localizedString("Critical warning")):", value: localizedString("Unknown")).1
         self.availableSpareValueField = popupRow(container, title: "\(localizedString("Available spare")):", value: localizedString("Unknown")).1
-
-        [
-            self.smartTotalReadValueField, self.smartTotalWrittenValueField,
-            self.temperatureValueField, self.healthValueField,
-            self.powerCyclesValueField, self.powerOnHoursValueField,
-            self.criticalWarningValueField, self.availableSpareValueField
-        ].forEach { $0?.font = NSFont.systemFont(ofSize: 11, weight: .regular) }
-
-        self.addSubview(separator)
-        self.addSubview(container)
+        
+        self.smartTotalReadValueField?.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        self.smartTotalWrittenValueField?.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        self.temperatureValueField?.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        self.healthValueField?.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        self.powerCyclesValueField?.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        self.powerOnHoursValueField?.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        self.criticalWarningValueField?.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        self.availableSpareValueField?.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        
+        view.addSubview(separator)
+        view.addSubview(container)
+        
+        return view
     }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    
+    public func update(stats: stats) {
+        self.statsCache.apply(stats, visible: self.window?.isVisible ?? false, render: self.renderStats)
     }
-
-    /// Follows the drive card's own details toggle. Collapsed to zero rather than removed, so the
-    /// balancer simply measures it as empty and the section registration stays put.
-    public func setVisible(_ state: Bool) {
-        self.isHidden = !state
-        let h = state ? self.naturalHeight : 0
-        self.heightConstraint?.constant = h
-        self.setFrameSize(NSSize(width: self.frame.width, height: h))
+    
+    private func renderStats(_ stats: stats) {
+        self.totalReadValueField?.stringValue = Units(bytes: stats.readBytes).getReadableMemory()
+        self.totalReadValueField?.toolTip = "\(stats.readBytes / (512 * 1000))"
+        self.totalWrittenValueField?.stringValue = Units(bytes: stats.writeBytes).getReadableMemory()
+        self.totalWrittenValueField?.toolTip = "\(stats.writeBytes / (512 * 1000))"
     }
-
-    public func appear() {
-        self.smartCache.replay(render: self.renderSmart)
+    
+    public func update(details d: drive) {
+        self.fileSystemValueField?.stringValue = d.fileSystem.isEmpty ? localizedString("Unknown") : d.fileSystem.uppercased()
+        self.connectionTypeValueField?.stringValue = d.connectionType.isEmpty ? localizedString("Unknown") : d.connectionType
     }
-
+    
     public func update(smart: smart_t?) {
         guard let smart else { return }
         self.smartCache.apply(smart, visible: self.window?.isVisible ?? false, render: self.renderSmart)
@@ -981,4 +1074,8 @@ internal class SmartView: NSView {
         }
     }
     
+    public func appear() {
+        self.statsCache.replay(render: self.renderStats)
+        self.smartCache.replay(render: self.renderSmart)
+    }
 }
