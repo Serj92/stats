@@ -14,10 +14,9 @@ import Kit
 
 internal class Popup: PopupWrapper {
     private let chartHistory = BatteryChartData()
-    private let dashboardHeight: CGFloat = 160
     
     private var dashboardBatteryView: BatteryView? = nil
-    private var dashboardBatteryStatus: BatteryStatus? = nil
+    private var dashboardBatteryStatus: NSTextField? = nil
     private var levelField: NSTextField? = nil
     private var chart: BatteryChartView? = nil
     
@@ -37,7 +36,7 @@ internal class Popup: PopupWrapper {
     private var temperatureField: NSTextField? = nil
     
     private var adapterView: NSView? = nil
-    private var chargingStateField: StatusBadgeView? = nil
+    private var chargingStateField: ValueField? = nil
     private var adapterPowerField: NSTextField? = nil
     private var adapterCurrentField: NSTextField? = nil
     private var adapterVoltageField: NSTextField? = nil
@@ -45,7 +44,7 @@ internal class Popup: PopupWrapper {
     private var processesView: NSView? = nil
     private var processes: ProcessesView? = nil
     private let processesCache = PopupCache<[TopProcess]>()
-
+    
     private let usageCache = PopupCache<Battery_Usage>()
     
     private var numberOfProcesses: Int {
@@ -61,23 +60,22 @@ internal class Popup: PopupWrapper {
     public init(_ module: ModuleType) {
         super.init(module, frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
         
+        self.spacing = 0
+        self.orientation = .vertical
+    }
+    
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
     
     public override func loadContent() {
-        // Two-column layout: split sections across a left and right column so the popup is roughly
-        // half as tall as the old single stack. Columns are fixed 264pt; the popup is 2×264 + gap.
-        self.makeTwoColumns()
-
-        // Sections in reading order; the balancer decides where the columns split. "Adapter" is
-        // absent on purpose — it only exists while running on AC power (renderUsage).
-        self.setSections([
-            self.initDashboard(),
-            self.initChart(),
-            self.initDetails(),
-            self.initBattery(),
-            self.initProcesses()
-        ])
-        self.layoutColumns()
+        self.addSection(self.initDashboard())
+        self.addSection(self.initChart())
+        self.addSection(self.initDetails())
+        self.addSection(self.initBattery())
+        self.addSection(self.initProcesses())
+        
+        self.resizeToFitContent()
     }
     
     public override func unloadContent() {
@@ -107,10 +105,6 @@ internal class Popup: PopupWrapper {
         self.processes = nil
     }
     
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-    
     public override func appear() {
         self.replay(self.processesCache, render: self.renderProcesses)
         self.replay(self.usageCache, render: self.renderUsage)
@@ -121,71 +115,53 @@ internal class Popup: PopupWrapper {
         self.processes?.setLock(false)
     }
     
+    // MARK: - Views
+    
     private func initDashboard() -> NSView {
-        let view: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.dashboardHeight))
+        let view: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: Constants.Popup.dashboardHeight))
         view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
-        view.orientation = .vertical
-        view.spacing = 0
+        view.orientation = .horizontal
+        view.alignment = .centerY
+        view.distribution = .fillEqually
+        view.spacing = Constants.Popup.margins
+        view.edgeInsets = .init(top: Constants.Popup.margins, left: Constants.Popup.margins, bottom: Constants.Popup.margins, right: Constants.Popup.margins)
         
         let batteryView = BatteryView()
-        batteryView.heightAnchor.constraint(equalToConstant: 90).isActive = true
+        batteryView.heightAnchor.constraint(equalTo: batteryView.widthAnchor, multiplier: 0.85 * 60/130).isActive = true
+        self.dashboardBatteryView = batteryView
         
         let information = NSStackView()
-        information.heightAnchor.constraint(equalToConstant: 70).isActive = true
         information.orientation = .vertical
-        information.spacing = 2
+        information.alignment = .centerX
+        information.spacing = Constants.Popup.spacing
         
-        var level: NSStackView {
-            let view = NSStackView()
-            view.orientation = .horizontal
-            view.alignment = .firstBaseline
-            view.spacing = -2
-            view.distribution = .fill
-            view.setHuggingPriority(.defaultLow, for: .horizontal)
-            
-            let value: NSTextField = ValueField("100")
-            value.font = .systemFont(ofSize: 28, weight: .medium)
-            value.textColor = .labelColor
-            self.levelField = value
-            
-            let percentage: NSTextField = LabelField("%")
-            percentage.font = .systemFont(ofSize: 16, weight: .medium)
-            percentage.textColor = .tertiaryLabelColor
-            
-            let leftSpacer = NSView()
-            let rightSpacer = NSView()
-            
-            view.addArrangedSubview(leftSpacer)
-            view.addArrangedSubview(value)
-            view.addArrangedSubview(percentage)
-            view.addArrangedSubview(rightSpacer)
-            
-            leftSpacer.widthAnchor.constraint(equalTo: rightSpacer.widthAnchor).isActive = true
-            
-            return view
-        }
-        
+        let level = NSTextField(labelWithString: "—")
+        level.alignment = .center
+        level.font = .systemFont(ofSize: 24, weight: .semibold)
         information.addArrangedSubview(level)
-        let batteryStatus = BatteryStatus()
-        information.addArrangedSubview(batteryStatus)
-        self.dashboardBatteryStatus = batteryStatus
+        self.levelField = level
+        
+        let status = NSTextField(wrappingLabelWithString: localizedString("Unknown"))
+        status.alignment = .center
+        status.font = .systemFont(ofSize: 11)
+        status.textColor = .secondaryLabelColor
+        information.addArrangedSubview(status)
+        status.widthAnchor.constraint(equalTo: information.widthAnchor).isActive = true
+        self.dashboardBatteryStatus = status
         
         view.addArrangedSubview(batteryView)
-        self.dashboardBatteryView = batteryView
         view.addArrangedSubview(information)
         
         return view
     }
     
     private func initChart() -> NSView {
-        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
+        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: 0))
         view.orientation = .vertical
         view.spacing = 0
         view.addArrangedSubview(SeparatorView(label: localizedString("Usage history")))
         
-        let chart = BatteryChartView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 90), history: self.chartHistory)
-        chart.layer?.backgroundColor = NSColor.lightGray.withAlphaComponent(0.1).cgColor
-        chart.layer?.cornerRadius = Constants.Popup.radius
+        let chart = BatteryChartView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: 90), history: self.chartHistory)
         chart.heightAnchor.constraint(equalToConstant: chart.frame.height).isActive = true
         view.addArrangedSubview(chart)
         chart.widthAnchor.constraint(equalTo: view.widthAnchor).isActive = true
@@ -195,7 +171,7 @@ internal class Popup: PopupWrapper {
     }
     
     private func initDetails() -> NSView {
-        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
+        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: 0))
         view.orientation = .vertical
         view.spacing = 0
         view.addArrangedSubview(SeparatorView(label: localizedString("Details")))
@@ -210,7 +186,7 @@ internal class Popup: PopupWrapper {
     }
     
     private func initBattery() -> NSView {
-        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
+        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: 0))
         view.orientation = .vertical
         view.spacing = 0
         view.addArrangedSubview(SeparatorView(label: localizedString("Battery")))
@@ -224,7 +200,7 @@ internal class Popup: PopupWrapper {
             let capacity: NSStackView = {
                 let rows = NSStackView()
                 rows.orientation = .vertical
-                rows.spacing = 0
+                rows.spacing = 3
                 rows.distribution = .fill
                 
                 let labels: NSStackView = {
@@ -233,11 +209,11 @@ internal class Popup: PopupWrapper {
                     row.distribution = .fill
                     row.spacing = 0
                     
-                    let max = LabelField(localizedString("Max capacity"), size: 8)
+                    let max = LabelField(localizedString("Max capacity"), size: 10)
                     max.textColor = .tertiaryLabelColor
-                    let designed = LabelField(localizedString("Designed capacity"), size: 8)
+                    let designed = LabelField(localizedString("Designed capacity"), size: 10)
                     designed.textColor = .tertiaryLabelColor
-                    designed.alignment = .trailing
+                    designed.alignment = .right
                     
                     row.addArrangedSubview(max)
                     row.addArrangedSubview(NSView())
@@ -252,11 +228,10 @@ internal class Popup: PopupWrapper {
                     row.distribution = .fill
                     row.spacing = 0
                     
-                    let max = LabelField("0 mAh", size: 11)
-                    max.textColor = .secondaryLabelColor
-                    let designed = LabelField("0 mAh", size: 11)
-                    designed.textColor = .secondaryLabelColor
-                    designed.alignment = .trailing
+                    let max = ValueField("0 mAh", size: 12)
+                    max.alignment = .natural
+                    let designed = ValueField("0 mAh", size: 12)
+                    designed.alignment = .right
                     
                     self.maxCapacityField = max
                     self.designedCapacityField = designed
@@ -278,7 +253,7 @@ internal class Popup: PopupWrapper {
             }()
             
             view.addArrangedSubview(capacity)
-            let barView = BarChartView(size: 10, horizontal: true)
+            let barView = BarChartView(size: 5, horizontal: true)
             view.addArrangedSubview(barView)
             self.barView = barView
             
@@ -287,12 +262,12 @@ internal class Popup: PopupWrapper {
         
         view.addArrangedSubview(health)
         
-        self.powerField = popupRow(view, title: "\(localizedString("Power")):", value: "0 W").1
-        self.currentField = popupRow(view, title: "\(localizedString("Current")):", value: "0 mA").1
-        self.voltageField = popupRow(view, title: "\(localizedString("Voltage")):", value: "0 V").1
         self.healthField = popupRow(view, title: "\(localizedString("Health")):", value: "").1
         self.cyclesField = popupRow(view, title: "\(localizedString("Cycles")):", value: "").1
         self.temperatureField = popupRow(view, title: "\(localizedString("Temperature")):", value: "").1
+        self.powerField = popupRow(view, title: "\(localizedString("Power")):", value: "0 W").1
+        self.currentField = popupRow(view, title: "\(localizedString("Current")):", value: "0 mA").1
+        self.voltageField = popupRow(view, title: "\(localizedString("Voltage")):", value: "0 V").1
         
         self.batterySection = view
         
@@ -300,12 +275,12 @@ internal class Popup: PopupWrapper {
     }
     
     private func initAdapter() -> NSView {
-        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
+        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: 0))
         view.orientation = .vertical
         view.spacing = 0
         view.addArrangedSubview(SeparatorView(label: localizedString("Power adapter")))
         
-        self.chargingStateField = popupBadgeRow(view, title: "\(localizedString("Is charging")):", ok: "Yes", notOk: "No").1
+        self.chargingStateField = popupRow(view, title: "\(localizedString("Is charging")):", value: "").1
         self.adapterPowerField = popupRow(view, title: "\(localizedString("Power")):", value: "0 W").1
         self.adapterCurrentField = popupRow(view, title: "\(localizedString("Current")):", value: "0 mA").1
         self.adapterVoltageField = popupRow(view, title: "\(localizedString("Voltage")):", value: "0 V").1
@@ -318,11 +293,11 @@ internal class Popup: PopupWrapper {
     private func initProcesses() -> NSView {
         if self.numberOfProcesses == 0 { return NSView() }
         
-        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.processesHeight))
+        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.processesHeight))
         view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
-        let separator = separatorView(localizedString("Top processes"), origin: NSPoint(x: 0, y: self.processesHeight-Constants.Popup.separatorHeight), width: Constants.Popup.width)
+        let separator = separatorView(localizedString("Top processes"), origin: NSPoint(x: 0, y: self.processesHeight-Constants.Popup.separatorHeight), width: self.frame.width)
         let container: ProcessesView = ProcessesView(
-            frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: separator.frame.origin.y),
+            frame: NSRect(x: 0, y: 0, width: self.frame.width, height: separator.frame.origin.y),
             values: [(localizedString("Usage"), nil)],
             n: self.numberOfProcesses
         )
@@ -335,6 +310,8 @@ internal class Popup: PopupWrapper {
         return view
     }
     
+    // MARK: - Updates
+    
     public func usageCallback(_ value: Battery_Usage) {
         let date = Date()
         self.apply(value, to: self.usageCache, render: self.renderUsage)
@@ -346,9 +323,17 @@ internal class Popup: PopupWrapper {
     
     private func renderUsage(_ value: Battery_Usage) {
         self.dashboardBatteryView?.setValue(abs(value.level), connected: !value.isBatteryPowered, charging: value.isCharging)
-        self.dashboardBatteryStatus?.set(value)
+        if value.isBatteryPowered {
+            self.dashboardBatteryStatus?.stringValue = localizedString("On battery")
+        } else if value.isCharging {
+            self.dashboardBatteryStatus?.stringValue = localizedString("Charging")
+        } else if value.optimizedChargingEngaged && !(value.isCharged && value.level >= 1) {
+            self.dashboardBatteryStatus?.stringValue = localizedString("On hold")
+        } else {
+            self.dashboardBatteryStatus?.stringValue = localizedString("Plugged in")
+        }
         
-        self.levelField?.stringValue = "\(Int(abs(value.level) * 100))"
+        self.levelField?.stringValue = "\(Int(abs(value.level) * 100))%"
         self.levelField?.toolTip = "\(value.currentCapacity) mAh"
         
         self.sourceField?.stringValue = localizedString(value.powerSource)
@@ -361,11 +346,10 @@ internal class Popup: PopupWrapper {
                 self.timeField?.stringValue = localizedString("Unknown")
             }
             
-            if let view = self.adapterView {
-                self.removeSection(view)
-                view.removeFromSuperview()
+            if self.adapterView != nil {
+                self.adapterView?.removeFromSuperview()
                 self.adapterView = nil
-                self.layoutColumns()
+                self.resizeToFitContent()
             }
         } else {
             self.timeLabelField?.stringValue = "\(localizedString("Time to charge")):"
@@ -376,15 +360,15 @@ internal class Popup: PopupWrapper {
             }
             
             if self.adapterView == nil {
-                // Canonical order: right after the battery section, before "Top processes". Derived
-                // from where the battery section actually sits rather than hardcoded, so a section
-                // appearing or disappearing above it cannot misplace the adapter.
-                let index = self.batterySection.flatMap({ self.sectionIndex(of: $0) }).map({ $0 + 1 }) ?? 3
-                self.insertSection(self.initAdapter(), at: index)
-                self.layoutColumns()
+                var index: Int = 3
+                if let section = self.batterySection, let i = self.arrangedSubviews.firstIndex(of: section) {
+                    index = i + 1
+                }
+                self.insertArrangedSubview(self.initAdapter(), at: index)
+                self.resizeToFitContent()
             }
             
-            self.chargingStateField?.setStatus(value.isCharging)
+            self.chargingStateField?.stringValue = value.isCharging ? localizedString("Yes") : localizedString("No")
             
             var power: String = value.adapterPower > 0 ? "\(value.adapterPower.roundTo(decimalPlaces: 2)) W" : ""
             if value.ACwatts > 0 {
@@ -443,15 +427,12 @@ internal class Popup: PopupWrapper {
         
         DispatchQueue.main.async(execute: {
             guard self.contentLoaded else { return }
-            if let old = self.processesView {
-                self.removeSection(old)
-                old.removeFromSuperview()
-            }
+            self.processesView?.removeFromSuperview()
             self.processesView = nil
             self.processes = nil
-            self.appendSection(self.initProcesses())
+            self.addArrangedSubview(self.initProcesses())
             self.processesCache.initialized = false
-            self.layoutColumns()
+            self.resizeToFitContent()
         })
     }
     
@@ -489,17 +470,25 @@ internal class BatteryView: NSView {
         
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         
-        let w: CGFloat = min(self.frame.width, 130)
-        let h: CGFloat = min(self.frame.height, 60)
+        let scale: CGFloat = Swift.min(self.frame.width/130, self.frame.height/60, 1)
+        let w: CGFloat = 130 * scale
+        let h: CGFloat = 60 * scale
         let x: CGFloat = (self.frame.width - w)/2
         let y: CGFloat = (self.frame.size.height - h) / 2
-        let batteryFrame = NSBezierPath(roundedRect: NSRect(x: x+1, y: y+1, width: w-8, height: h-2), xRadius: 16, yRadius: 16)
+        let lineWidth: CGFloat = Swift.max(1, 2*scale)
+        let pointWidth: CGFloat = 7 * scale
+        let batteryFrame = NSBezierPath(roundedRect: NSRect(
+            x: x + lineWidth/2,
+            y: y + lineWidth/2,
+            width: w - pointWidth - lineWidth,
+            height: h - lineWidth
+        ), xRadius: 16*scale, yRadius: 16*scale)
         
         NSColor.secondaryLabelColor.set()
         
         let bPX: CGFloat = batteryFrame.bounds.origin.x + batteryFrame.bounds.width
-        let bPY: CGFloat = batteryFrame.bounds.origin.y + (batteryFrame.bounds.height/2) - 12
-        let batteryPoint = NSBezierPath(roundedRect: NSRect(x: bPX, y: bPY, width: 7, height: 24), xRadius: 6, yRadius: 6)
+        let bPY: CGFloat = batteryFrame.bounds.origin.y + (batteryFrame.bounds.height/2) - (12*scale)
+        let batteryPoint = NSBezierPath(roundedRect: NSRect(x: bPX, y: bPY, width: pointWidth, height: 24*scale), xRadius: 6*scale, yRadius: 6*scale)
         batteryPoint.fill()
         
         let batteryPointSeparator = NSBezierPath()
@@ -508,28 +497,29 @@ internal class BatteryView: NSView {
         ctx.saveGState()
         ctx.setBlendMode(.destinationOut)
         NSColor.textColor.set()
-        batteryPointSeparator.lineWidth = 6
+        batteryPointSeparator.lineWidth = 6*scale
         batteryPointSeparator.stroke()
         ctx.restoreGState()
         
-        batteryFrame.lineWidth = 2
+        batteryFrame.lineWidth = lineWidth
         batteryFrame.stroke()
         
         if self.percentage == 0 {
             return
         }
         
-        let innerHeight: CGFloat = h-10
-        let minWidth: CGFloat = 8
-        let track: CGFloat = w-16
+        let innerPadding: CGFloat = 5 * scale
+        let innerHeight: CGFloat = h - (innerPadding*2)
+        let minWidth: CGFloat = 8 * scale
+        let track: CGFloat = w - (16*scale)
         var fillWidth: CGFloat = 0
         if self.percentage > 0 {
             fillWidth = minWidth + (track - minWidth) * CGFloat(self.percentage)
         }
-        let fillRadius: CGFloat = Swift.min(12, fillWidth/2, innerHeight/2)
+        let fillRadius: CGFloat = Swift.min(12*scale, fillWidth/2, innerHeight/2)
         let inner = NSBezierPath(roundedRect: NSRect(
-            x: x+5,
-            y: y+5,
+            x: x + innerPadding,
+            y: y + innerPadding,
             width: fillWidth,
             height: innerHeight
         ), xRadius: fillRadius, yRadius: fillRadius)
@@ -545,19 +535,20 @@ internal class BatteryView: NSView {
                 y: batteryFrame.bounds.origin.y + (batteryFrame.bounds.height/2)
             )
             let symbolName: String = self.charging ? "bolt.fill" : "powerplug.fill"
+            let symbolSize: CGFloat = 24 * scale
             
             if self.percentage > 0.55 {
-                guard let body = self.coloredSymbol(symbolName, color: .white) else { return }
+                guard let body = self.coloredSymbol(symbolName, color: .white, size: symbolSize) else { return }
                 let size: NSSize = body.size
                 body.draw(in: NSRect(x: center.x - (size.width/2), y: center.y - (size.height/2), width: size.width, height: size.height))
                 return
             }
             
-            guard let outline = self.coloredSymbol(symbolName, color: .black),
-                  let body = self.coloredSymbol(symbolName, color: self.percentage.batteryColorV2()) else { return }
+            guard let outline = self.coloredSymbol(symbolName, color: .black, size: symbolSize),
+                  let body = self.coloredSymbol(symbolName, color: self.percentage.batteryColorV2(), size: symbolSize) else { return }
             
             let size: NSSize = body.size
-            let border: CGFloat = 2
+            let border: CGFloat = Swift.max(1, 2*scale)
             let origin = CGPoint(x: center.x - (size.width/2), y: center.y - (size.height/2))
             
             let steps: Int = 24
@@ -586,93 +577,11 @@ internal class BatteryView: NSView {
         })
     }
     
-    private func coloredSymbol(_ name: String, color: NSColor) -> NSImage? {
-        var config = NSImage.SymbolConfiguration(pointSize: 24, weight: .bold)
+    private func coloredSymbol(_ name: String, color: NSColor, size: CGFloat) -> NSImage? {
+        var config = NSImage.SymbolConfiguration(pointSize: size, weight: .bold)
         config = config.applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
         image?.isTemplate = false
         return image
-    }
-}
-
-internal class BatteryStatus: NSStackView {
-    private var view: NSView? = nil
-    private var icon: NSImageView? = nil
-    private var field: NSTextField? = nil
-    
-    public override init(frame: NSRect = NSRect.zero) {
-        super.init(frame: frame)
-        
-        self.orientation = .horizontal
-        self.alignment = .firstBaseline
-        self.spacing = 0
-        self.distribution = .fill
-        self.setHuggingPriority(.defaultLow, for: .horizontal)
-        
-        let block = NSStackView()
-        block.orientation = .horizontal
-        block.alignment = .centerY
-        block.spacing = 4
-        block.translatesAutoresizingMaskIntoConstraints = false
-        block.wantsLayer = true
-        block.layer?.backgroundColor = NSColor.systemGray.withAlphaComponent(0.18).cgColor
-        block.layer?.cornerRadius = 8
-        block.edgeInsets = NSEdgeInsets(top: 3, left: 7, bottom: 3, right: 7)
-        self.view = block
-        
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: localizedString("Unknown"))
-        icon.contentTintColor = .systemGray
-        icon.symbolConfiguration = .init(pointSize: 10, weight: .bold)
-        icon.isHidden = true
-        self.icon = icon
-        
-        let label = NSTextField(labelWithString: localizedString("Unknown"))
-        label.font = .systemFont(ofSize: 11, weight: .bold)
-        label.textColor = .systemGray
-        self.field = label
-        
-        block.addArrangedSubview(icon)
-        block.addArrangedSubview(label)
-        
-        let leftSpacer = NSView()
-        let rightSpacer = NSView()
-        
-        self.addArrangedSubview(leftSpacer)
-        self.addArrangedSubview(block)
-        self.addArrangedSubview(rightSpacer)
-        
-        leftSpacer.widthAnchor.constraint(equalTo: rightSpacer.widthAnchor).isActive = true
-    }
-    
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-    
-    public func set(_ value: Battery_Usage) {
-        var text: String = localizedString("Charging")
-        var color: NSColor = .systemGreen
-        var symbol: String = "bolt.fill"
-        
-        if value.isBatteryPowered {
-            text = localizedString("On battery")
-            color = value.level > 0.15 ? .systemGray : .systemRed
-        } else if !value.isCharging {
-            if value.isCharged && value.level >= 1 {
-                text = localizedString("Plugged in")
-                symbol = "powerplug.fill"
-            } else if value.optimizedChargingEngaged {
-                text = localizedString("On hold")
-                color = .systemGray
-                symbol = "powerplug.fill"
-            }
-        }
-        
-        self.icon?.isHidden = value.isBatteryPowered
-        self.icon?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: text)
-        self.icon?.contentTintColor = color
-        self.field?.textColor = color
-        self.field?.stringValue = text
-        self.view?.layer?.backgroundColor = color.withAlphaComponent(0.18).cgColor
     }
 }
