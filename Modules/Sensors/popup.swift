@@ -24,7 +24,7 @@ internal class Popup: PopupWrapper {
     private let settingsView: NSStackView = NSStackView()
     private var settingsLoaded: Bool = false
     private let sensorsCache = PopupCache<[Sensor_p]>()
-
+    
     private var fanControlState: Bool {
         get { Store.shared.bool(key: "Sensors_fanControl", defaultValue: true) }
         set { Store.shared.set(key: "Sensors_fanControl", value: newValue) }
@@ -34,6 +34,10 @@ internal class Popup: PopupWrapper {
         super.init(ModuleType.sensors, frame: NSRect( x: 0, y: 0, width: Constants.Popup.width, height: 0))
         
         self.fanValueState = FanValue(rawValue: Store.shared.string(key: "Sensors_popup_fanValue", defaultValue: self.fanValueState.rawValue)) ?? .percentage
+        
+        self.orientation = .vertical
+        self.spacing = 0
+        self.translatesAutoresizingMaskIntoConstraints = false
         
         self.settingsView.orientation = .vertical
         self.settingsView.spacing = Constants.Settings.margin
@@ -75,9 +79,6 @@ internal class Popup: PopupWrapper {
     }
     
     public override func loadContent() {
-        // Two-column layout: sensor groups are split across a left and right column so the popup is
-        // roughly half as tall as the old single stack. Columns are fixed 264pt; the popup is 2×264 + gap.
-        self.makeTwoColumns()
         self.setup(reload: true)
     }
     
@@ -101,7 +102,7 @@ internal class Popup: PopupWrapper {
             if let view = self.fanViews[fan.key] {
                 if !reload { view.fan = fan }
             } else {
-                self.fanViews[fan.key] = FanView(fan, width: Constants.Popup.width) {}
+                self.fanViews[fan.key] = FanView(fan, width: self.frame.width) {}
             }
         }
         guard self.contentLoaded else { return }
@@ -111,8 +112,7 @@ internal class Popup: PopupWrapper {
             sensors = sensors.filter({ $0.group != .unknown })
         }
         
-        // Rebuilt from scratch below; layoutColumns() swaps the old sections out of the columns.
-        var sections: [NSView] = []
+        self.subviews.forEach({ $0.removeFromSuperview() })
         
         if !fans.isEmpty {
             let separator = SeparatorView(
@@ -122,7 +122,8 @@ internal class Popup: PopupWrapper {
                 }
             )
             separator.widthAnchor.constraint(equalToConstant: Constants.Popup.width).isActive = true
-
+            self.addArrangedSubview(separator)
+            
             let container = NSStackView()
             container.orientation = .vertical
             container.spacing = Constants.Popup.spacing
@@ -130,18 +131,13 @@ internal class Popup: PopupWrapper {
             fans.forEach { (f: Sensor_p) in
                 if let fan = f as? Fan {
                     if f.isComputed {
-                        let sensor = SensorView(fan, width: Constants.Popup.width, toggleable: false) {}
+                        let sensor = FanSpeedView(fan, width: self.frame.width, format: self.fanValueState)
                         self.list[fan.key] = sensor
                         container.addArrangedSubview(sensor)
                     } else {
                         guard let view = self.fanViews[fan.key] else { return }
-                        view.sizeCallback = { [weak self, weak container] in
-                            guard let container else { return }
-                            let h = container.arrangedSubviews.map({ $0.bounds.height + container.spacing }).reduce(0, +) - container.spacing
-                            if container.frame.size.height != h && h >= 0 {
-                                container.setFrameSize(NSSize(width: container.frame.width, height: h))
-                            }
-                            self?.layoutColumns()
+                        view.sizeCallback = { [weak self] in
+                            self?.resizeToFitContent()
                         }
                         view.loadContent()
                         self.list[fan.key] = view
@@ -150,12 +146,7 @@ internal class Popup: PopupWrapper {
                 }
             }
             
-            let h = container.arrangedSubviews.map({ $0.bounds.height + container.spacing }).reduce(0, +) - container.spacing
-            if container.frame.size.height != h {
-                container.setFrameSize(NSSize(width: container.frame.width, height: h))
-            }
-            // Fans separator + its container form one group; keep them together in the same column.
-            sections.append(self.makeGroup([separator, container]))
+            self.addArrangedSubview(container)
         }
         
         var types: [SensorType] = []
@@ -178,24 +169,21 @@ internal class Popup: PopupWrapper {
             filtered = filtered.filter{ $0.popupState }
             if filtered.isEmpty { return }
             
-            // A type's separator plus all of its sensor rows form one group and travel together.
-            var groupViews: [NSView] = [separatorView(localizedString(typ.rawValue), width: Constants.Popup.width)]
+            self.addArrangedSubview(separatorView(localizedString(typ.rawValue), width: self.frame.width))
             groups.forEach { (group: SensorGroup) in
                 filtered.filter{ $0.group == group }.forEach { (s: Sensor_p) in
                     let history = self.chartHistory[s.key] ?? LineChartData(capacity: 120)
                     self.chartHistory[s.key] = history
-                    let sensor = SensorView(s, width: Constants.Popup.width, history: history) { [weak self] in
-                        self?.layoutColumns()
+                    let sensor = SensorView(s, width: self.frame.width, history: history) { [weak self] in
+                        self?.resizeToFitContent()
                     }
-                    groupViews.append(sensor)
+                    self.addArrangedSubview(sensor)
                     self.list[s.key] = sensor
                 }
             }
-            sections.append(self.makeGroup(groupViews))
         }
         
-        self.setSections(sections)
-        self.layoutColumns()
+        self.resizeToFitContent()
     }
     
     internal func usageCallback(_ values: [Sensor_p]) {
@@ -224,6 +212,10 @@ internal class Popup: PopupWrapper {
                 if let f = s as? Fan {
                     fan.update(f)
                 }
+            case let row as FanSpeedView:
+                if let fan = s as? Fan {
+                    row.update(fan, format: self.fanValueState)
+                }
             case let sensor as SensorView:
                 sensor.update(s)
             case .none, .some:
@@ -234,21 +226,6 @@ internal class Popup: PopupWrapper {
     
     public override func appear() {
         self.replay(self.sensorsCache, render: self.renderSensors)
-    }
-    
-    // A sensor group (its separator plus the rows under it) is one indivisible section, so it is
-    // wrapped in a stack of its own before being handed to the column balancer.
-    private func makeGroup(_ views: [NSView]) -> NSView {
-        let group = NSStackView()
-        group.orientation = .vertical
-        group.spacing = 0
-        group.alignment = .width
-        views.forEach { group.addArrangedSubview($0) }
-        group.setFrameSize(NSSize(
-            width: Constants.Popup.width,
-            height: views.map({ $0.bounds.height }).reduce(0, +)
-        ))
-        return group
     }
     
     // MARK: - Settings
@@ -509,6 +486,54 @@ internal class ChartSensorView: NSStackView {
 
 // MARK: - Fan view
 
+private class FanSpeedView: NSStackView {
+    static let verticalInset: CGFloat = 4
+    private let valueField = TextView()
+    private let barView = BarChartView(size: 6, horizontal: true)
+    
+    init(_ fan: Fan, width: CGFloat, format: FanValue) {
+        let inset = fan.isComputed ? FanSpeedView.verticalInset : 0
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 16 + 2*inset))
+        self.widthAnchor.constraint(equalToConstant: self.frame.width).isActive = true
+        self.heightAnchor.constraint(equalToConstant: self.frame.height).isActive = true
+        self.orientation = .horizontal
+        self.alignment = .centerY
+        self.edgeInsets = NSEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
+        self.distribution = .fillEqually
+        self.spacing = 0
+        
+        let nameField: NSTextField = TextView()
+        nameField.stringValue = fan.name
+        nameField.toolTip = fan.key
+        nameField.cell?.truncatesLastVisibleLine = true
+        
+        self.valueField.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        self.valueField.alignment = .trailing
+        self.barView.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        
+        self.addArrangedSubview(nameField)
+        self.addArrangedSubview(self.barView)
+        self.addArrangedSubview(self.valueField)
+        self.update(fan, format: format)
+    }
+    
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+    
+    func update(_ fan: Fan, format: FanValue) {
+        if fan.value == 1 {
+            self.valueField.stringValue = ""
+        } else if fan.maxSpeed == 1 || fan.maxSpeed == 0 {
+            self.valueField.stringValue = "\(Int(fan.value)) RPM"
+        } else {
+            self.valueField.stringValue = format == .percentage ? "\(fan.percentage)%" : fan.formattedValue
+        }
+        self.valueField.toolTip = fan.formattedValue
+        self.barView.setValue(ColorValue(Double(max(0, fan.percentage)) / 100))
+    }
+}
+
 internal class FanView: NSStackView {
     public var sizeCallback: (() -> Void)
     
@@ -519,14 +544,12 @@ internal class FanView: NSStackView {
     private var controlView: NSView? = nil
     private var buttonsView: NSView? = nil
     
-    private var valueField: NSTextField? = nil
+    private var speedView: FanSpeedView? = nil
     private var sliderValueField: NSTextField? = nil
     
     private var slider: NSSlider? = nil
     private var modeButtons: ModeButtons? = nil
     private var debouncer: DispatchWorkItem? = nil
-    
-    private var barView: BarChartView? = nil
     
     private var minBtn: NSButton? = nil
     private var maxBtn: NSButton? = nil
@@ -568,7 +591,7 @@ internal class FanView: NSStackView {
         self.alignment = .centerX
         self.distribution = .fillProportionally
         self.spacing = 1
-        self.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
+        self.edgeInsets = NSEdgeInsets(top: FanSpeedView.verticalInset, left: 0, bottom: FanSpeedView.verticalInset, right: 0)
         self.wantsLayer = true
         self.layer?.cornerRadius = Constants.Popup.radius
         
@@ -593,11 +616,13 @@ internal class FanView: NSStackView {
     }
     
     public func loadContent() {
-        guard self.barView == nil else { return }
+        guard self.speedView == nil else { return }
         self.helperView = self.noHelper()
         self.controlView = self.control()
         self.buttonsView = self.mode()
-        self.nameAndSpeed()
+        let speedView = FanSpeedView(self.fan, width: self.frame.width, format: self.fanValue)
+        self.speedView = speedView
+        self.addArrangedSubview(speedView)
         self.setupControls()
     }
     
@@ -607,11 +632,10 @@ internal class FanView: NSStackView {
         self.helperView = nil
         self.controlView = nil
         self.buttonsView = nil
-        self.valueField = nil
+        self.speedView = nil
         self.sliderValueField = nil
         self.slider = nil
         self.modeButtons = nil
-        self.barView = nil
         self.minBtn = nil
         self.maxBtn = nil
         self.helperButton = nil
@@ -630,41 +654,6 @@ internal class FanView: NSStackView {
         NotificationCenter.default.removeObserver(self, name: .fanHelperState, object: nil)
         NotificationCenter.default.removeObserver(self, name: .toggleFanControl, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
-    }
-    
-    private func nameAndSpeed() {
-        let row: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: 16))
-        row.widthAnchor.constraint(equalToConstant: self.frame.width).isActive = true
-        row.heightAnchor.constraint(equalToConstant: row.bounds.height).isActive = true
-        row.orientation = .horizontal
-        row.distribution = .fillEqually
-        row.spacing = 0
-        
-        let nameField: NSTextField = TextView()
-        nameField.stringValue = self.fan.name
-        nameField.toolTip = self.fan.key
-        nameField.cell?.truncatesLastVisibleLine = true
-        
-        let value = self.fan.value
-        let valueField: NSTextField = TextView()
-        valueField.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-        valueField.alignment = .trailing
-        valueField.stringValue = self.fanValue == .percentage ? "\(self.fan.percentage)%" : self.fan.formattedValue
-        valueField.toolTip = "\(value)"
-        
-        let percentage = self.fan.percentage < 0 ? 0 : self.fan.percentage
-        let barView = BarChartView(size: 6, horizontal: true)
-        barView.widthAnchor.constraint(equalToConstant: 110).isActive = true
-        barView.setValue(ColorValue(Double(percentage) / 100))
-        
-        row.addArrangedSubview(nameField)
-        row.addArrangedSubview(barView)
-        self.barView = barView
-        row.addArrangedSubview(valueField)
-        
-        self.valueField = valueField
-        
-        self.addArrangedSubview(row)
     }
     
     private func noHelper() -> NSView {
@@ -981,20 +970,7 @@ internal class FanView: NSStackView {
             if (self.window?.isVisible ?? false) || !self.ready {
                 self.fan.value = value.value
                 
-                var newValue = ""
-                if value.value != 1 {
-                    if self.fan.maxSpeed == 1 || self.fan.maxSpeed == 0 {
-                        newValue = "\(Int(value.value)) RPM"
-                    } else {
-                        newValue = self.fanValue == .percentage ? "\(value.percentage)%" : value.formattedValue
-                    }
-                }
-                
-                self.valueField?.stringValue = newValue
-                self.valueField?.toolTip = value.formattedValue
-                
-                let percentage = value.percentage < 0 ? 0 : value.percentage
-                self.barView?.setValue(ColorValue(Double(percentage) / 100))
+                self.speedView?.update(value, format: self.fanValue)
                 
                 if self.resetModeAfterSleep && !value.mode.isAutomatic {
                     if self.sliderValueField?.stringValue.isEmpty != true && self.slider?.doubleValue != value.value {
