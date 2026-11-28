@@ -19,55 +19,30 @@ internal class Popup: PopupWrapper {
     private let cache = PopupCache<[Clock_t]>()
     
     private var calendarView: CalendarView? = nil
+    private let clocksSeparator = SeparatorView(label: localizedString("Clocks"))
     private var calendarState: Bool = true
     private var weekNumbersState: Bool = false
-
-    // Two-column popup: the calendar lives alone in the left column, the world-clock rows stack in
-    // the right column, instead of everything in one tall vertical stack.
-    private var leftColumn: NSStackView? = nil
-    private var rightColumn: NSStackView? = nil
-
+    
     public init(_ module: ModuleType) {
         super.init(module, frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
-
-        // Two-column layout: split content across a left and right column so the popup is roughly
-        // half as tall as the old single stack. Columns are fixed Constants.Popup.width; the popup
-        // is 2× that plus the gap. Columns keep Constants.Popup.margins spacing so the card-style
-        // calendar and clock rows stay visually separated (unlike CPU's self-spaced sections).
+        
+        self.orientation = .vertical
         self.spacing = Constants.Popup.margins
-        self.orientation = .horizontal
-        self.distribution = .fillEqually
-        self.alignment = .top
-
+        
         self.calendarState = Store.shared.bool(key: "\(self.title)_calendar", defaultValue: self.calendarState)
         self.weekNumbersState = Store.shared.bool(key: "\(self.title)_calendarWeekNumbers", defaultValue: self.weekNumbersState)
     }
     
     public override func loadContent() {
-        let left = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
-        let right = NSStackView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
-        for col in [left, right] {
-            col.orientation = .vertical
-            col.spacing = Constants.Popup.margins
-            col.alignment = .width
-        }
-        self.leftColumn = left
-        self.rightColumn = right
-        self.addArrangedSubview(left)
-        self.addArrangedSubview(right)
-        self.setFrameSize(NSSize(width: Constants.Popup.width*2 + self.spacing, height: 0))
-
-        self.calendarView = CalendarView(Constants.Popup.width, showWeekNumbers: self.weekNumbersState)
+        self.calendarView = CalendarView(self.frame.width, showWeekNumbers: self.weekNumbersState)
         if let calendar = self.calendarView, self.calendarState {
-            left.addArrangedSubview(calendar)
+            self.addArrangedSubview(calendar)
         }
-        self.recalculateHeight()
+        self.resizeToFitContent()
     }
     
     public override func unloadContent() {
         self.calendarView = nil
-        self.leftColumn = nil
-        self.rightColumn = nil
     }
     
     required init?(coder: NSCoder) {
@@ -85,36 +60,27 @@ internal class Popup: PopupWrapper {
     }
     
     private func render(_ list: [Clock_t]) {
-        defer { self.recalculateHeight() }
+        defer { self.resizeToFitContent() }
         
         let sorted = list.sorted(by: { $0.popupIndex < $1.popupIndex }).filter({ $0.popupState })
-        var views = self.rightColumn?.arrangedSubviews.filter{ $0 is ClockView }.compactMap{ $0 as? ClockView } ?? []
-
+        if sorted.isEmpty {
+            self.clocksSeparator.removeFromSuperview()
+        } else if self.clocksSeparator.superview == nil {
+            self.addSection(self.clocksSeparator, at: self.calendarState ? 1 : 0)
+        }
+        var views = self.subviews.filter{ $0 is ClockView }.compactMap{ $0 as? ClockView }
+        
         if sorted.count < views.count && !views.isEmpty {
             views.forEach{ $0.removeFromSuperview() }
             views = []
         }
-
+        
         sorted.forEach { (c: Clock_t) in
             if let view = views.first(where: { $0.clock.id == c.id }) {
                 view.update(c)
             } else {
-                self.rightColumn?.addArrangedSubview(ClockView(width: Constants.Popup.width, clock: c))
+                self.addArrangedSubview(ClockView(width: self.frame.width, clock: c))
             }
-        }
-    }
-    
-    private func columnHeight(_ col: NSStackView?) -> CGFloat {
-        guard let col, !col.arrangedSubviews.isEmpty else { return 0 }
-        return col.arrangedSubviews.map({ $0.fittingSize.height + col.spacing }).reduce(0, +) - col.spacing
-    }
-    private func recalculateHeight() {
-        // Popup height is the taller of the two columns; width is the two fixed columns plus the gap.
-        let h = max(self.columnHeight(self.leftColumn), self.columnHeight(self.rightColumn))
-        let w = Constants.Popup.width*2 + self.spacing
-        if h > 0 && (self.frame.size.height != h || self.frame.size.width != w) {
-            self.setFrameSize(NSSize(width: w, height: h))
-            self.sizeCallback?(self.frame.size)
         }
     }
     
@@ -155,11 +121,11 @@ internal class Popup: PopupWrapper {
             self.calendarView?.checkCurrentDay()
         }
         self.cache.replay(render: self.render)
-        self.rightColumn?.arrangedSubviews.compactMap { $0 as? ClockView }.forEach { $0.appear() }
+        self.subviews.compactMap { $0 as? ClockView }.forEach { $0.appear() }
     }
     
     private func rearrange() {
-        let views = self.rightColumn?.arrangedSubviews.filter{ $0 is ClockView }.compactMap{ $0 as? ClockView } ?? []
+        let views = self.subviews.filter{ $0 is ClockView }.compactMap{ $0 as? ClockView }
         views.forEach{ $0.removeFromSuperview() }
         self.callback(self.list)
     }
@@ -170,18 +136,18 @@ internal class Popup: PopupWrapper {
         
         guard let view = self.calendarView else { return }
         if self.calendarState {
-            self.leftColumn?.insertArrangedSubview(view, at: 0)
+            self.insertArrangedSubview(view, at: 0)
         } else {
             view.removeFromSuperview()
         }
-        self.recalculateHeight()
+        self.resizeToFitContent()
     }
     
     @objc private func toggleWeekNumbersState(_ sender: NSControl) {
         self.weekNumbersState = controlState(sender)
         Store.shared.set(key: "\(self.title)_calendarWeekNumbers", value: self.weekNumbersState)
         self.calendarView?.setShowWeekNumbers(self.weekNumbersState)
-        self.recalculateHeight()
+        self.resizeToFitContent()
     }
 }
 
@@ -235,11 +201,10 @@ private class CalendarView: NSStackView {
             bottom: Constants.Popup.margins,
             right: Constants.Popup.margins
         )
-        self.wantsLayer = true
-        self.layer?.cornerRadius = Constants.Popup.radius
-        
         self.updateItemSize()
-        self.addArrangedSubview(self.navigation())
+        let navigation = self.navigation()
+        self.addArrangedSubview(navigation)
+        navigation.widthAnchor.constraint(equalTo: self.widthAnchor, constant: -2 * Constants.Popup.margins).isActive = true
         self.setup()
     }
     
@@ -262,10 +227,6 @@ private class CalendarView: NSStackView {
         self.showWeekNumbers = state
         self.updateItemSize()
         self.setup()
-    }
-    
-    override func updateLayer() {
-        self.layer?.backgroundColor = (self.isDarkMode ? NSColor(red: 17/255, green: 17/255, blue: 17/255, alpha: 0.25) : NSColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 1)).cgColor
     }
     
     private func setup() {
@@ -305,10 +266,10 @@ private class CalendarView: NSStackView {
         self.navigationHeightConstraint = view.heightAnchor.constraint(greaterThanOrEqualToConstant: max(self.itemSize.height, 24))
         self.navigationHeightConstraint?.isActive = true
         view.orientation = .horizontal
-        view.edgeInsets = .init(top: 0, left: 6, bottom: 6, right: 6)
+        view.edgeInsets = .init(top: 0, left: 0, bottom: 6, right: 0)
         
         let details = NSTextField(labelWithString: "\(Calendar.current.standaloneMonthSymbols[self.month-1]) \(self.year)")
-        details.font = .systemFont(ofSize: 15, weight: .medium)
+        details.font = .systemFont(ofSize: 16, weight: .semibold)
         details.lineBreakMode = .byTruncatingTail
         details.maximumNumberOfLines = 1
         details.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -317,12 +278,13 @@ private class CalendarView: NSStackView {
         buttons.orientation = .horizontal
         buttons.setContentCompressionResistancePriority(.required, for: .horizontal)
         
+        let chevron = NSImage.SymbolConfiguration(pointSize: NSFont.preferredFont(forTextStyle: .body).pointSize, weight: .bold, scale: .medium)
         let prev = NSButton()
         prev.bezelStyle = .regularSquare
         prev.translatesAutoresizingMaskIntoConstraints = false
         prev.imageScaling = .scaleNone
-        prev.image = iconFromSymbol(name: "arrow.left", scale: .medium)
-        prev.contentTintColor = .labelColor
+        prev.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)?.withSymbolConfiguration(chevron)
+        prev.contentTintColor = .secondaryLabelColor
         prev.isBordered = false
         prev.action = #selector(self.prevMonth)
         prev.target = self
@@ -333,8 +295,8 @@ private class CalendarView: NSStackView {
         next.bezelStyle = .regularSquare
         next.translatesAutoresizingMaskIntoConstraints = false
         next.imageScaling = .scaleNone
-        next.image = iconFromSymbol(name: "arrow.right", scale: .medium)
-        next.contentTintColor = .labelColor
+        next.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?.withSymbolConfiguration(chevron)
+        next.contentTintColor = .secondaryLabelColor
         next.isBordered = false
         next.action = #selector(self.nextMonth)
         next.target = self
@@ -365,8 +327,8 @@ private class CalendarView: NSStackView {
         let cell = VerticallyCenteredTextFieldCell(textCell: value)
         view.cell = cell
         view.alignment = .center
-        view.textColor = .gray
-        view.font = .systemFont(ofSize: 10, weight: .medium)
+        view.textColor = .secondaryLabelColor
+        view.font = .systemFont(ofSize: 10)
         view.widthAnchor.constraint(equalToConstant: self.itemSize.width).isActive = true
         view.heightAnchor.constraint(equalToConstant: self.itemSize.height).isActive = true
         return view
@@ -539,8 +501,9 @@ private class CalendarItemView: NSView {
         field.cell = cell
         field.alignment = .center
         
+        field.font = .systemFont(ofSize: 12, weight: isToday ? .semibold : .regular)
         if isToday {
-            let circleSize: CGFloat = min(size.width, size.height) - 3
+            let circleSize = min(size.width, size.height) * 0.8
             let circle = NSView()
             circle.translatesAutoresizingMaskIntoConstraints = false
             circle.wantsLayer = true
@@ -562,7 +525,7 @@ private class CalendarItemView: NSView {
             ])
         } else {
             if isOutOfMonth {
-                field.textColor = .lightGray
+                field.textColor = .tertiaryLabelColor
             }
             self.addSubview(field)
             NSLayoutConstraint.activate([
@@ -630,6 +593,7 @@ private class CalendarItemView: NSView {
 
 internal class ClockView: NSStackView {
     public var clock: Clock_t
+    private let background: Bool
     
     open override var intrinsicContentSize: CGSize {
         return CGSize(width: self.bounds.width, height: self.bounds.height)
@@ -643,8 +607,9 @@ internal class ClockView: NSStackView {
     private let tzField: NSTextField = TextView()
     private let dateField: NSTextField = TextView()
     
-    init(width: CGFloat, clock: Clock_t) {
+    init(width: CGFloat, clock: Clock_t, background: Bool = true, nameSize: CGFloat = 11, timeSize: CGFloat = 13) {
         self.clock = clock
+        self.background = background
         
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 50))
         
@@ -670,12 +635,12 @@ internal class ClockView: NSStackView {
         container.distribution = .fillEqually
         container.alignment = .leading
         
-        self.nameField.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        self.nameField.font = NSFont.systemFont(ofSize: nameSize, weight: .medium)
         self.nameField.textColor = .tertiaryLabelColor
         self.nameField.stringValue = self.clock.name
         self.nameField.cell?.truncatesLastVisibleLine = true
         
-        self.timeField.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        self.timeField.font = NSFont.systemFont(ofSize: timeSize, weight: .regular)
         self.timeField.stringValue = clock.formatted()
         self.timeField.cell?.truncatesLastVisibleLine = true
         
@@ -689,11 +654,11 @@ internal class ClockView: NSStackView {
         details.distribution = .fillEqually
         details.alignment = .trailing
         
-        self.tzField.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        self.tzField.font = NSFont.systemFont(ofSize: nameSize, weight: .medium)
         self.tzField.textColor = .tertiaryLabelColor
         self.tzField.alignment = .trailing
         
-        self.dateField.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        self.dateField.font = NSFont.systemFont(ofSize: nameSize, weight: .regular)
         self.dateField.textColor = .tertiaryLabelColor
         self.dateField.alignment = .trailing
         
@@ -713,6 +678,7 @@ internal class ClockView: NSStackView {
     }
     
     override func updateLayer() {
+        guard self.background else { return }
         self.layer?.backgroundColor = (self.isDarkMode ? NSColor(red: 17/255, green: 17/255, blue: 17/255, alpha: 0.25) : NSColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 1)).cgColor
     }
     
