@@ -52,6 +52,7 @@ open class PopupWrapper: NSStackView, Popup_p {
     private var columnRight: NSStackView? = nil
     private var sections: [NSView] = []
     private var placedSections: Set<ObjectIdentifier> = []
+    private var addedSections: Set<ObjectIdentifier> = []
     private var stretchHandlers: [ObjectIdentifier: (CGFloat) -> Void] = [:]
     private var appliedStretch: [ObjectIdentifier: CGFloat] = [:]
     /// Ceiling on how far a single section may be inflated to close the gap. Deliberately small: a
@@ -93,6 +94,7 @@ open class PopupWrapper: NSStackView, Popup_p {
         self.columnRight = nil
         self.sections = []
         self.placedSections = []
+        self.addedSections = []
         self.stretchHandlers = [:]
         self.appliedStretch = [:]
         // Back to one column's width: upstream popups size their sections from self.frame.width.
@@ -114,23 +116,58 @@ open class PopupWrapper: NSStackView, Popup_p {
     }
     
     // Upstream builds popups from sections (`addSection` … `resizeToFitContent`) stacked in one
-    // tall column. Here the same calls feed the two-column layout below instead, so upstream popup
-    // files can be taken as they are.
+    // tall column. Until the first resizeToFitContent() addSection behaves exactly as upstream wrote
+    // it; resizeToFitContent() then deals the sections into the two-column layout below, so upstream
+    // popup files can be taken as they are. A popup that stacks views itself (upstream's Sensors,
+    // Clock) or has a single section stays one column, sized the upstream way.
     public func resizeToFitContent() {
+        if self.columnLeft == nil {
+            let views = self.arrangedSubviews
+            guard views.count >= 2, views.allSatisfy({ self.addedSections.contains(ObjectIdentifier($0)) }) else {
+                self.fitOneColumn()
+                return
+            }
+            views.forEach {
+                self.removeArrangedSubview($0)
+                $0.removeFromSuperview()
+            }
+            self.makeTwoColumns()
+            self.setSections(views)
+        }
         // A section the module took out with removeFromSuperview() (e.g. the processes block
         // rebuilt after a count change) must not be dealt back into a column.
         self.sections.removeAll { $0.superview == nil && self.placedSections.contains(ObjectIdentifier($0)) }
-        if self.columnLeft == nil {
-            self.makeTwoColumns()
-        }
         self.layoutColumns()
     }
-    
+
     public func addSection(_ view: NSView, at index: Int? = nil) {
-        if let index {
-            self.insertSection(view, at: index)
-        } else {
-            self.appendSection(view)
+        // Already in two columns: the canonical order lives in `sections`, and upstream's indices
+        // (e.g. Frequency at 3) count the same sections it would have stacked.
+        if self.columnLeft != nil {
+            if let index {
+                self.insertSection(view, at: index)
+            } else {
+                self.appendSection(view)
+            }
+            return
+        }
+        self.insertArrangedSubview(view, at: index ?? self.arrangedSubviews.count)
+        view.widthAnchor.constraint(equalTo: self.widthAnchor).isActive = true
+        self.addedSections.insert(ObjectIdentifier(view))
+    }
+
+    // Upstream's resizeToFitContent(), for the popups that stay one column.
+    private func fitOneColumn() {
+        let translatesAutoresizingMask = self.translatesAutoresizingMaskIntoConstraints
+        self.translatesAutoresizingMaskIntoConstraints = false
+        let h = self.fittingSize.height
+        let resized = self.frame.size.height != h
+        if resized {
+            self.setFrameSize(NSSize(width: self.frame.width, height: h))
+        }
+        self.translatesAutoresizingMaskIntoConstraints = translatesAutoresizingMask
+        if resized {
+            self.sizeCallback?(self.frame.size)
         }
     }
     
