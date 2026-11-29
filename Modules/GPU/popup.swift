@@ -45,6 +45,9 @@ internal class Popup: PopupWrapper {
     private var memoryField: NSTextField? = nil
     private var fpsField: NSTextField? = nil
     private var powerField: NSTextField? = nil
+    private var modelField: NSTextField? = nil
+    private var coresField: NSTextField? = nil
+    private let detailsHeight: CGFloat = (22*2) + Constants.Popup.separatorHeight
     
     public init(_ module: ModuleType) {
         super.init(module, frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
@@ -62,6 +65,7 @@ internal class Popup: PopupWrapper {
         self.addSection(self.initDashboard())
         self.addSection(self.initChart())
         self.addSection(self.initProcesses())
+        self.addSection(self.initDetails())
         
         self.resizeToFitContent()
     }
@@ -74,6 +78,8 @@ internal class Popup: PopupWrapper {
         self.memoryField = nil
         self.fpsField = nil
         self.powerField = nil
+        self.modelField = nil
+        self.coresField = nil
         self.chart = nil
         self.memoryChart = nil
     }
@@ -181,6 +187,25 @@ internal class Popup: PopupWrapper {
         return view
     }
     
+    // Fork: model and core count, which upstream's redesign dropped. Added last, so the two-column
+    // balancer puts it under the processes.
+    private func initDetails() -> NSView {
+        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.detailsHeight))
+        view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
+        let separator = separatorView(localizedString("Details"), origin: NSPoint(x: 0, y: self.detailsHeight-Constants.Popup.separatorHeight), width: self.frame.width)
+        let container: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: view.frame.width, height: separator.frame.origin.y))
+        container.orientation = .vertical
+        container.spacing = 0
+        
+        self.modelField = popupRow(container, title: "\(localizedString("Model")):", value: "").1
+        self.coresField = popupRow(container, title: "\(localizedString("Cores")):", value: localizedString("Unknown")).1
+        
+        view.addSubview(separator)
+        view.addSubview(container)
+        
+        return view
+    }
+    
     private func initProcesses() -> NSView {
         if self.numberOfProcesses == 0 {
             let v = NSView()
@@ -255,6 +280,10 @@ internal class Popup: PopupWrapper {
     }
     
     private func renderLoad(_ value: GPU_Info) {
+        self.modelField?.stringValue = value.model
+        if let cores = value.cores {
+            self.coresField?.stringValue = "\(cores)"
+        }
         if let utilization = value.utilization {
             self.usageCircle?.toolTip = "\(localizedString("GPU utilization")): \(Int(utilization.rounded(toPlaces: 2) * 100))%"
             self.usageCircle?.setValue(utilization)
