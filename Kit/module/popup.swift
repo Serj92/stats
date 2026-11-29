@@ -289,17 +289,13 @@ open class PopupWrapper: NSStackView, Popup_p {
         }
     }
 
-    /// Height the section would have with no stretching applied. Sections built as a stack measure
-    /// by their arranged subviews; the rest report their own bounds.
+    /// Height the section would have with no stretching applied. A section measures by its
+    /// constraints, as upstream's resizeToFitContent() does: its redesigned sections are Auto Layout
+    /// stacks created with a zero-height frame. A purely frame-based section has no fitting size and
+    /// reports its own bounds.
     private func naturalHeight(_ view: NSView) -> CGFloat {
-        var h: CGFloat = 0
-        // Only a vertical stack adds its rows up; a horizontal one (upstream's dashboard) is as
-        // tall as its own frame.
-        if let stack = view as? NSStackView, stack.orientation == .vertical {
-            h = stack.arrangedSubviews.map({ $0.bounds.height + stack.spacing }).reduce(0, +)
-        } else {
-            h = view.bounds.height
-        }
+        let fitting = view.fittingSize.height
+        let h = fitting > 0 ? fitting : view.bounds.height
         return h - (self.appliedStretch[ObjectIdentifier(view)] ?? 0)
     }
 }
