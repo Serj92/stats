@@ -138,12 +138,12 @@ internal class Popup: PopupWrapper {
     
     public override func loadContent() {
         self.addSection(self.initDashboard())
-        self.addArrangedSubview(self.initChart())
-        self.addArrangedSubview(self.initConnectivityChart())
-        self.addArrangedSubview(self.initDetails())
-        self.addArrangedSubview(self.initInterface())
-        self.addArrangedSubview(self.initAddress())
-        self.addArrangedSubview(self.initProcesses())
+        self.addSection(self.initChart())
+        self.addSection(self.initConnectivityChart())
+        self.addSection(self.initDetails())
+        self.addSection(self.initInterface())
+        self.addSection(self.initAddress())
+        self.addSection(self.initProcesses())
         
         if !self.publicIPState {
             self.addressView?.removeFromSuperview()
@@ -449,7 +449,7 @@ internal class Popup: PopupWrapper {
             self.processesView?.removeFromSuperview()
             self.processesView = nil
             self.processes = nil
-            self.addArrangedSubview(self.initProcesses())
+            self.addSection(self.initProcesses())
             self.processesCache.initialized = false
             self.resizeToFitContent()
         })
@@ -809,6 +809,7 @@ internal class Popup: PopupWrapper {
             self.uploadColorView?.layer?.backgroundColor = color.cgColor
             self.chart?.setColors(out: color)
         }
+        NotificationCenter.default.post(name: .networkChartSettings, object: nil)
     }
     @objc private func toggleDownloadColor(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String else { return }
@@ -820,6 +821,7 @@ internal class Popup: PopupWrapper {
             self.downloadColorView?.layer?.backgroundColor = color.cgColor
             self.chart?.setColors(in: color)
         }
+        NotificationCenter.default.post(name: .networkChartSettings, object: nil)
     }
     @objc private func toggleReverseOrder(_ sender: NSControl) {
         self.reverseOrderState = controlState(sender)
@@ -842,6 +844,7 @@ internal class Popup: PopupWrapper {
         self.chartPrefSection?.setRowVisibility(2, newState: self.chartScale == .fixed)
         Store.shared.set(key: "\(self.title)_chartScale", value: key)
         self.display()
+        NotificationCenter.default.post(name: .networkChartSettings, object: nil)
     }
     @objc private func togglePublicIP(_ sender: NSControl) {
         self.publicIPState = controlState(sender)
@@ -851,7 +854,7 @@ internal class Popup: PopupWrapper {
             if !self.publicIPState {
                 self.addressView?.removeFromSuperview()
             } else if let view = self.addressView {
-                self.insertArrangedSubview(view, at: 4)
+                self.addSection(view, at: 4)
             }
             self.resizeToFitContent()
         })
@@ -859,12 +862,14 @@ internal class Popup: PopupWrapper {
     @objc private func toggleFixedScale(_ newValue: Int) {
         self.chart?.setScale(self.chartScale, Double(self.chartFixedScaleSize.toBytes(newValue)))
         Store.shared.set(key: "\(self.title)_chartFixedScale", value: newValue)
+        NotificationCenter.default.post(name: .networkChartSettings, object: nil)
     }
     private func toggleFixedScaleSize(_ newValue: KeyValue_p) {
         guard let newUnit = newValue as? SizeUnit else { return }
         self.chartFixedScaleSize = newUnit
         Store.shared.set(key: "\(self.title)_chartFixedScaleSize", value: self.chartFixedScaleSize.key)
         self.display()
+        NotificationCenter.default.post(name: .networkChartSettings, object: nil)
     }
     @objc private func toggleInterfaceDetails() {
         self.interfaceDetailsState = !self.interfaceDetailsState
