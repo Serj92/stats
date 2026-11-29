@@ -13,7 +13,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>3.1.2</string>
 	<key>CFBundleVersion</key>
-	<string>869</string>
+	<string>870</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
