@@ -51,6 +51,7 @@ open class PopupWrapper: NSStackView, Popup_p {
     private var columnLeft: NSStackView? = nil
     private var columnRight: NSStackView? = nil
     private var sections: [NSView] = []
+    private var placedSections: Set<ObjectIdentifier> = []
     private var stretchHandlers: [ObjectIdentifier: (CGFloat) -> Void] = [:]
     private var appliedStretch: [ObjectIdentifier: CGFloat] = [:]
     /// Ceiling on how far a single section may be inflated to close the gap. Deliberately small: a
@@ -91,8 +92,11 @@ open class PopupWrapper: NSStackView, Popup_p {
         self.columnLeft = nil
         self.columnRight = nil
         self.sections = []
+        self.placedSections = []
         self.stretchHandlers = [:]
         self.appliedStretch = [:]
+        // Back to one column's width: upstream popups size their sections from self.frame.width.
+        self.setFrameSize(NSSize(width: Constants.Popup.width, height: self.frame.height))
         self.unloadContent()
     }
     
@@ -109,23 +113,25 @@ open class PopupWrapper: NSStackView, Popup_p {
         NotificationCenter.default.post(name: .keyboardShortcutChanged, object: nil)
     }
     
+    // Upstream builds popups from sections (`addSection` … `resizeToFitContent`) stacked in one
+    // tall column. Here the same calls feed the two-column layout below instead, so upstream popup
+    // files can be taken as they are.
     public func resizeToFitContent() {
-        let translatesAutoresizingMask = self.translatesAutoresizingMaskIntoConstraints
-        self.translatesAutoresizingMaskIntoConstraints = false
-        let h = self.fittingSize.height
-        let resized = self.frame.size.height != h
-        if resized {
-            self.setFrameSize(NSSize(width: self.frame.width, height: h))
+        // A section the module took out with removeFromSuperview() (e.g. the processes block
+        // rebuilt after a count change) must not be dealt back into a column.
+        self.sections.removeAll { $0.superview == nil && self.placedSections.contains(ObjectIdentifier($0)) }
+        if self.columnLeft == nil {
+            self.makeTwoColumns()
         }
-        self.translatesAutoresizingMaskIntoConstraints = translatesAutoresizingMask
-        if resized {
-            self.sizeCallback?(self.frame.size)
-        }
+        self.layoutColumns()
     }
     
     public func addSection(_ view: NSView, at index: Int? = nil) {
-        self.insertArrangedSubview(view, at: index ?? self.arrangedSubviews.count)
-        view.widthAnchor.constraint(equalTo: self.widthAnchor).isActive = true
+        if let index {
+            self.insertSection(view, at: index)
+        } else {
+            self.appendSection(view)
+        }
     }
     
     public func apply<T>(_ value: T, to cache: PopupCache<T>, render: @escaping (T) -> Void) {
@@ -272,14 +278,24 @@ open class PopupWrapper: NSStackView, Popup_p {
             column.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
-        views.forEach { column.addArrangedSubview($0) }
+        views.forEach {
+            column.addArrangedSubview($0)
+            // The column's .width alignment does not pin it: with upstream's NSBox separator lines
+            // (they have an intrinsic size) a section laid out inside the window on reopen shrank
+            // to its title's width. Upstream's addSection pins the width the same way. Removing
+            // the view from the column drops this constraint with it.
+            $0.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            self.placedSections.insert(ObjectIdentifier($0))
+        }
     }
 
     /// Height the section would have with no stretching applied. Sections built as a stack measure
     /// by their arranged subviews; the rest report their own bounds.
     private func naturalHeight(_ view: NSView) -> CGFloat {
         var h: CGFloat = 0
-        if let stack = view as? NSStackView {
+        // Only a vertical stack adds its rows up; a horizontal one (upstream's dashboard) is as
+        // tall as its own frame.
+        if let stack = view as? NSStackView, stack.orientation == .vertical {
             h = stack.arrangedSubviews.map({ $0.bounds.height + stack.spacing }).reduce(0, +)
         } else {
             h = view.bounds.height
