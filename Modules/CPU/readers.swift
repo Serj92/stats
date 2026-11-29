@@ -600,9 +600,11 @@ public class AverageLoadReader: Reader<CPU_AverageLoad> {
         var loads = [Double](repeating: 0, count: 3)
         guard getloadavg(&loads, 3) == 3 else { return }
 
-        self.load.load1 = loads[0]
-        self.load.load5 = loads[1]
-        self.load.load15 = loads[2]
+        // Two decimals, as `uptime` printed them: the popup, preview and text widget show the
+        // value as is, and full precision ("3.0048828125") overflows the redesigned popup.
+        self.load.load1 = (loads[0] * 100).rounded() / 100
+        self.load.load5 = (loads[1] * 100).rounded() / 100
+        self.load.load15 = (loads[2] * 100).rounded() / 100
 
         self.callback(self.load)
     }
