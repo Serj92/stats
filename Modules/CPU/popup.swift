@@ -45,6 +45,15 @@ internal class Popup: PopupWrapper {
         }
     }
     private let processHeight: CGFloat = 22
+    // Manual fan-boost levels written to the fun-fan-control `boost` flag file. Ordered top-to-bottom
+    // in the popup; single-select with the option to clear (temperature curve resumes control).
+    private let fanControlLevels: [(level: Int, label: String)] = [
+        (100, "Fan speed 100%"),
+        (50, "Fan speed 50%"),
+        (25, "Fan speed 25%")
+    ]
+    // +1 row for the live "current speed" readout below the level toggles.
+    private var fanControlHeight: CGFloat { CGFloat(22 * (self.fanControlLevels.count + 1)) + Constants.Popup.separatorHeight }
     
     private var temperatureField: NSTextField? = nil
     private var frequencyField: NSTextField? = nil
@@ -112,6 +121,10 @@ internal class Popup: PopupWrapper {
     
     private var processesView: NSView? = nil
     
+    private var fanControlView: NSView? = nil
+    private var fanBoostSwitches: [NSSwitch] = []
+    private var fanStatusField: ValueField? = nil
+    
     private var numberOfProcesses: Int {
         Store.shared.int(key: "\(self.title)_processes", defaultValue: 8)
     }
@@ -159,6 +172,9 @@ internal class Popup: PopupWrapper {
         self.addSection(self.initDashboard())
         self.addSection(self.initChart())
         self.addSection(self.initDetails())
+        if self.isFanControlInstalled {
+            self.addSection(self.initFanControl())
+        }
         self.addSection(self.initAverage())
         self.addSection(self.initProcesses())
         
@@ -200,10 +216,15 @@ internal class Popup: PopupWrapper {
         self.circle = nil
         self.processes = nil
         self.processesView = nil
+        self.fanControlView = nil
+        self.fanBoostSwitches = []
+        self.fanStatusField = nil
     }
     
     public override func appear() {
         self.uptimeField?.stringValue = self.uptimeValue
+        self.syncFanBoostSwitches()
+        self.refreshFanStatus()
         self.replay(self.loadCache, render: self.renderLoad)
         self.replay(self.temperatureCache, render: self.renderTemperature)
         self.replay(self.frequencyCache, render: self.renderFrequency)
@@ -337,6 +358,133 @@ internal class Popup: PopupWrapper {
         return view
     }
     
+    // MARK: - Fan control (fun-fan-control boost toggle)
+    //
+    // A convenience switch that flips the external `fun-fan-control` daemon between its
+    // temperature curve and forced full speed. It only writes a flag file that the daemon
+    // polls every tick — no root, no SMC access from Stats. The section is hidden unless
+    // fun-fan-control is installed. Path is hardcoded on purpose (personal setup).
+    private var fancurvedDir: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("fancurved")
+    }
+    private var fanBoostURL: URL { self.fancurvedDir.appendingPathComponent("boost") }
+    private var fanStatusURL: URL { self.fancurvedDir.appendingPathComponent("status") }
+    private var isFanControlInstalled: Bool {
+        FileManager.default.fileExists(atPath: self.fancurvedDir.path)
+    }
+    // Current manual level decoded from the boost flag file: nil when the file is absent (curve in
+    // control), otherwise the written percentage. An empty file maps to 100% for backward
+    // compatibility with the original existence-only flag.
+    private var currentFanBoostLevel: Int? {
+        guard let data = try? Data(contentsOf: self.fanBoostURL) else { return nil }
+        let raw = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty { return 100 }
+        return Int(raw)
+    }
+
+    private func initFanControl() -> NSView {
+        self.fanBoostSwitches = []
+        let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: self.fanControlHeight))
+        view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
+        let separator = separatorView(localizedString("Fans"), origin: NSPoint(
+            x: 0,
+            y: self.fanControlHeight-Constants.Popup.separatorHeight
+        ), width: Constants.Popup.width)
+        let container: NSStackView = NSStackView(frame: NSRect(x: 0, y: 0, width: view.frame.width, height: separator.frame.origin.y))
+        container.orientation = .vertical
+        container.spacing = 0
+
+        let activeLevel = self.currentFanBoostLevel
+        for item in self.fanControlLevels {
+            let row: NSView = NSView(frame: NSRect(x: 0, y: 0, width: container.frame.width, height: 22))
+            row.heightAnchor.constraint(equalToConstant: row.bounds.height).isActive = true
+
+            let labelView: LabelField = LabelField(frame: NSRect(x: 0, y: (22-16)/2, width: row.frame.width - 60, height: 16), localizedString(item.label))
+
+            let toggle = NSSwitch()
+            toggle.controlSize = .mini
+            toggle.tag = item.level
+            toggle.state = activeLevel == item.level ? .on : .off
+            toggle.target = self
+            toggle.action = #selector(self.toggleFanBoost)
+            toggle.sizeToFit()
+            toggle.frame = NSRect(x: row.frame.width - toggle.frame.width - 4, y: (22-toggle.frame.height)/2, width: toggle.frame.width, height: toggle.frame.height)
+            toggle.autoresizingMask = [.minXMargin]
+            self.fanBoostSwitches.append(toggle)
+
+            row.addSubview(labelView)
+            row.addSubview(toggle)
+            container.addArrangedSubview(row)
+        }
+
+        // Live readout of the actual applied speed (published by the daemon). Explains the floor:
+        // if you picked 25% but it's hot, this shows the higher speed the curve is really running.
+        let (_, statusValue, _) = popupRow(container, title: localizedString("Current speed"), value: "—")
+        self.fanStatusField = statusValue
+        self.refreshFanStatus()
+
+        view.addSubview(separator)
+        view.addSubview(container)
+        self.fanControlView = view
+        return view
+    }
+
+    // Read the daemon's live status file and show current fan RPM + effective %. Cheap — a ~20-byte
+    // read on the popup's existing per-tick heartbeat, only while visible. Missing/stale (daemon not
+    // reporting) → "—". Format written by the daemon: "<pct> <rpm0,rpm1,…> <driver>".
+    private func refreshFanStatus() {
+        guard let field = self.fanStatusField else { return }
+        guard let data = try? Data(contentsOf: self.fanStatusURL),
+              let mtime = try? self.fanStatusURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              Date().timeIntervalSince(mtime) < 6 else {
+            field.stringValue = "—"
+            return
+        }
+        let parts = String(decoding: data, as: UTF8.self).split(separator: " ")
+        guard parts.count >= 2, let pct = Int(parts[0]) else {
+            field.stringValue = "—"
+            return
+        }
+        let rpms = parts[1].split(separator: ",").compactMap { Int($0) }
+        let rpmStr: String
+        if rpms.isEmpty {
+            rpmStr = ""
+        } else if rpms.allSatisfy({ $0 == rpms[0] }) {
+            rpmStr = "\(rpms[0])"
+        } else {
+            rpmStr = rpms.map(String.init).joined(separator: "/")
+        }
+        field.stringValue = rpmStr.isEmpty ? "\(pct)%" : "\(rpmStr) rpm · \(pct)%"
+    }
+
+    // Reflect the flag file onto the switches: at most one is on, matching the written level; none
+    // when the file is absent or holds an unrecognised value.
+    private func syncFanBoostSwitches() {
+        let level = self.currentFanBoostLevel
+        for toggle in self.fanBoostSwitches {
+            toggle.state = toggle.tag == level ? .on : .off
+        }
+    }
+
+    // Single-select with clear: turning a level on writes it and switches the others off; turning
+    // the active one off removes the flag file, handing control back to the temperature curve.
+    @objc private func toggleFanBoost(_ sender: NSSwitch) {
+        let fm = FileManager.default
+        if sender.state == .on {
+            for toggle in self.fanBoostSwitches where toggle !== sender {
+                toggle.state = .off
+            }
+            try? fm.createDirectory(at: self.fancurvedDir, withIntermediateDirectories: true)
+            try? Data("\(sender.tag)".utf8).write(to: self.fanBoostURL)
+        } else {
+            try? fm.removeItem(at: self.fanBoostURL)
+        }
+        // Snappy feedback: re-read now (the daemon republishes the new speed within a tick, and the
+        // per-load heartbeat keeps it current after that).
+        self.refreshFanStatus()
+    }
+
     private func initFrequency() -> NSView {
         let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.frequencyHeight))
         view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
@@ -418,6 +566,10 @@ internal class Popup: PopupWrapper {
             let sample = DoubleValue(value.totalUsage, at: date)
             self.chartHistory.append(sample)
             self.lineChart?.historyUpdated()
+            // The fan readout rides this per-tick heartbeat, only while the popup is visible.
+            if self.window?.isVisible == true {
+                self.refreshFanStatus()
+            }
         }
     }
     
@@ -480,7 +632,8 @@ internal class Popup: PopupWrapper {
         
         if self.coresFreqField == nil {
             guard let value, value.value != nil || value.eCore != nil || value.pCore != nil || value.sCore != nil else { return }
-            self.addSection(self.initFrequency(), at: 3)
+            // Right after the fan section when there is one, as before the redesign.
+            self.addSection(self.initFrequency(), at: self.fanControlView == nil ? 3 : 4)
             self.resizeToFitContent()
         }
         
