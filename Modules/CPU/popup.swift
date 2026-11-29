@@ -308,9 +308,10 @@ internal class Popup: PopupWrapper {
         if let cores = SystemKit.shared.device.info.cpu?.logicalCores {
             let inset = Constants.Popup.spacing
             let chart = ColumnChartView(num: Int(cores))
-            view.addArrangedSubview(chart)
-            
-            view.setCustomSpacing(view.spacing + inset, after: lineChart)
+            // Fork: per-core bars above the history chart, right under the title.
+            view.insertArrangedSubview(chart, at: 1)
+
+            view.setCustomSpacing(view.spacing + inset, after: chart)
             view.edgeInsets.bottom = inset
             
             chart.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -2 * inset).isActive = true
