@@ -206,6 +206,12 @@ open class PopupWrapper: NSStackView, Popup_p {
         self.columnRight = right
         self.addArrangedSubview(left)
         self.addArrangedSubview(right)
+        // .fillEqually alone does not hold: rebuilt inside the window on reopen, a column whose
+        // content is narrow (Disk: a hidden section plus a frame-based one) shrank to its fitting
+        // width and the other one took the rest.
+        for col in [left, right] {
+            col.widthAnchor.constraint(equalToConstant: Constants.Popup.width).isActive = true
+        }
         self.setFrameSize(NSSize(width: Constants.Popup.width*2 + self.spacing, height: 0))
     }
 
@@ -331,6 +337,9 @@ open class PopupWrapper: NSStackView, Popup_p {
     /// stacks created with a zero-height frame. A purely frame-based section has no fitting size and
     /// reports its own bounds.
     private func naturalHeight(_ view: NSView) -> CGFloat {
+        // A hidden section takes no room: the column stack detaches it (Disk hides its drive list
+        // when there is only the main disk).
+        guard !view.isHidden else { return 0 }
         let fitting = view.fittingSize.height
         let h = fitting > 0 ? fitting : view.bounds.height
         return h - (self.appliedStretch[ObjectIdentifier(view)] ?? 0)
