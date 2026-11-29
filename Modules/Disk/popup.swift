@@ -40,6 +40,7 @@ internal class Popup: PopupWrapper {
     private let activityHistory = NetworkChartData(capacity: 180)
     
     private weak var disks: NSStackView?
+    private weak var mainDetails: DetailsView?
     private var diskViews: [DiskView] {
         self.disks?.arrangedSubviews.compactMap { $0 as? DiskView } ?? []
     }
@@ -87,6 +88,7 @@ internal class Popup: PopupWrapper {
         self.addSection(self.initChart())
         self.addSection(self.initDisks())
         self.addSection(self.initProcesses())
+        self.addSection(self.initMainDetails())
         if let capacity = self.capacity { self.capacityCallback(capacity, mainDiskID: self.mainDiskID) }
         
         self.resizeToFitContent()
@@ -101,6 +103,11 @@ internal class Popup: PopupWrapper {
     public override func appear() {
         self.replay(self.processesCache, render: self.renderProcesses)
         self.diskViews.forEach { $0.appear() }
+        if let id = self.mainDiskID {
+            if let smart = self.smartValues[id] { self.mainDetails?.update(smart: smart) }
+            if let activity = self.activity?.first(where: { $0.uuid == id }) { self.mainDetails?.update(stats: activity.activity) }
+        }
+        self.mainDetails?.appear()
     }
     
     public override func disappear() {
@@ -194,6 +201,25 @@ internal class Popup: PopupWrapper {
         return view
     }
     
+    // Fork: the main disk's details and SMART (health, temperature, total written...). Upstream's
+    // redesign shows them only for extra drives; the main disk gets the dashboard alone.
+    private func initMainDetails() -> NSView {
+        let view = NSStackView()
+        view.orientation = .vertical
+        view.spacing = 0
+        
+        let separator = separatorView(localizedString("Details"), width: self.frame.width)
+        view.addArrangedSubview(separator)
+        separator.widthAnchor.constraint(equalTo: view.widthAnchor).isActive = true
+        
+        let details = DetailsView(width: self.frame.width)
+        view.addArrangedSubview(details)
+        self.mainDetails = details
+        view.isHidden = self.mainDiskID == nil
+        
+        return view
+    }
+    
     private func initProcesses() -> NSView {
         let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.processesHeight))
         view.heightAnchor.constraint(equalToConstant: view.frame.height).isActive = true
@@ -232,6 +258,8 @@ internal class Popup: PopupWrapper {
         
         self.chart?.superview?.isHidden = mainDiskID == nil
         let mainDisk = value.first(where: { $0.uuid == mainDiskID && $0.size > 0 && $0.free >= 0 })
+        self.mainDetails?.superview?.isHidden = mainDiskID == nil
+        if let mainDisk { self.mainDetails?.update(details: mainDisk) }
         let percentage = mainDisk?.percentage ?? 0
         
         self.circle?.alphaValue = mainDisk == nil ? 0 : 1
@@ -319,6 +347,9 @@ internal class Popup: PopupWrapper {
         guard self.contentLoaded else { return }
         self.chart?.historyUpdated()
         self.updateDashboardActivity()
+        if let main = value.first(where: { $0.uuid == self.mainDiskID }) {
+            self.mainDetails?.update(stats: main.activity)
+        }
         let views = self.diskViews
         value.reversed().forEach { (drive: drive) in
             if let view = views.first(where: { $0.uuid == drive.uuid }) {
@@ -339,6 +370,9 @@ internal class Popup: PopupWrapper {
             if let smart = self.smartValues[v.uuid] {
                 v.updateSMART(smart)
             }
+        }
+        if let id = self.mainDiskID, let smart = self.smartValues[id] {
+            self.mainDetails?.update(smart: smart)
         }
     }
     
