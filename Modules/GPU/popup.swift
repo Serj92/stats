@@ -64,8 +64,8 @@ internal class Popup: PopupWrapper {
     public override func loadContent() {
         self.addSection(self.initDashboard())
         self.addSection(self.initChart())
-        self.addSection(self.initProcesses())
         self.addSection(self.initDetails())
+        self.addSection(self.initProcesses())
         
         self.resizeToFitContent()
     }
@@ -187,8 +187,8 @@ internal class Popup: PopupWrapper {
         return view
     }
     
-    // Fork: model and core count, which upstream's redesign dropped. Added last, so the two-column
-    // balancer puts it under the processes.
+    // Fork: model and core count, which upstream's redesign dropped. Added right before the
+    // processes, so the two-column balancer puts it at the top of the right column.
     private func initDetails() -> NSView {
         let view: NSView = NSView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: self.detailsHeight))
         view.heightAnchor.constraint(equalToConstant: view.bounds.height).isActive = true
