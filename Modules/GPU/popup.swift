@@ -44,6 +44,7 @@ internal class Popup: PopupWrapper {
     private var aneField: NSTextField? = nil
     private var memoryField: NSTextField? = nil
     private var fpsField: NSTextField? = nil
+    private var powerField: NSTextField? = nil
     
     public init(_ module: ModuleType) {
         super.init(module, frame: NSRect(x: 0, y: 0, width: Constants.Popup.width, height: 0))
@@ -72,6 +73,7 @@ internal class Popup: PopupWrapper {
         self.aneField = nil
         self.memoryField = nil
         self.fpsField = nil
+        self.powerField = nil
         self.chart = nil
         self.memoryChart = nil
     }
@@ -127,10 +129,18 @@ internal class Popup: PopupWrapper {
             dafaultValue: "n/a"
         )
         self.fpsField = fps.valueView
+        // Fork: GPU power from the IOReport subscription that only runs while the popup is open.
+        let power = PopupDashboardDetailsRow(
+            icon: "bolt",
+            title: localizedString("Power"),
+            dafaultValue: "n/a"
+        )
+        self.powerField = power.valueView
         
         details.addArrangedSubview(ane)
         details.addArrangedSubview(memory)
         details.addArrangedSubview(fps)
+        details.addArrangedSubview(power)
         
         view.addArrangedSubview(chart)
         view.addArrangedSubview(details)
@@ -253,6 +263,7 @@ internal class Popup: PopupWrapper {
         self.aneField?.stringValue = value.aneUtilization.map { "\(Int($0*100))%" } ?? "n/a"
         self.memoryField?.stringValue = value.memory.map { Units(bytes: Int64($0)).getReadableMemory(style: .memory) } ?? "n/a"
         self.fpsField?.stringValue = value.fps.map { "\(Int($0.rounded()))" } ?? "n/a"
+        self.powerField?.stringValue = value.power.map { String(format: "%.2f W", $0) } ?? "n/a"
         
         self.chart?.display()
     }
