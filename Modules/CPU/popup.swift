@@ -633,8 +633,9 @@ internal class Popup: PopupWrapper {
         
         if self.coresFreqField == nil {
             guard let value, value.value != nil || value.eCore != nil || value.pCore != nil || value.sCore != nil else { return }
-            // Right after the fan section when there is one, as before the redesign.
-            self.addSection(self.initFrequency(), at: self.fanControlView == nil ? 3 : 4)
+            // Fork: after "Average load" (which follows the fan section when there is one), so the
+            // right column reads average load, then frequency, then processes.
+            self.addSection(self.initFrequency(), at: self.fanControlView == nil ? 4 : 5)
             self.resizeToFitContent()
         }
         
