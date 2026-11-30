@@ -873,13 +873,9 @@ internal class UsageReader: Reader<Network_Usage>, CWEventDelegate, CLLocationMa
 
 public class ProcessReader: Reader<[Network_Process]> {
     private let title: String = "Network"
-
-    // read() runs on the reader queue, but the settings callback calls it directly from a
-    // background queue, so both the in-flight flag and the previous sample need a lock.
-    private let lock = NSLock()
-    private var reading: Bool = false
-    private var previous: [Network_Process] = []
-
+    private let readLock = NSLock()
+    private var previous: (uptime: TimeInterval, processes: [Network_Process])?
+    
     private var numberOfProcesses: Int {
         get {
             return Store.shared.int(key: "\(self.title)_processes", defaultValue: 8)
@@ -892,24 +888,13 @@ public class ProcessReader: Reader<[Network_Process]> {
     }
     
     public override func read() {
-        if self.numberOfProcesses == 0 {
+        guard self.readLock.try() else { return }
+        defer { self.readLock.unlock() }
+        guard self.numberOfProcesses != 0 else {
+            self.previous = nil
             return
         }
-
-        self.lock.lock()
-        if self.reading {
-            self.lock.unlock()
-            return
-        }
-        self.reading = true
-        self.lock.unlock()
-
-        defer {
-            self.lock.lock()
-            self.reading = false
-            self.lock.unlock()
-        }
-
+        
         guard let output = process(
             path: "/usr/bin/nettop",
             arguments: ["-P", "-L", "1", "-n", "-k", "time,interface,state,rx_dupe,rx_ooo,re-tx,rtt_avg,rcvsize,tx_win,tc_class,tc_mgt,cc_algo,P,C,R,W,arch"],
@@ -918,8 +903,13 @@ public class ProcessReader: Reader<[Network_Process]> {
                 "LC_ALL": "en_US.UTF-8"
             ],
             timeout: 5
-        ) else { return }
+        ) else {
+            self.previous = nil
+            return
+        }
         
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let date = Date()
         var list: [Network_Process] = []
         var firstLine = false
         output.enumerateLines { (line, _) in
@@ -929,12 +919,11 @@ public class ProcessReader: Reader<[Network_Process]> {
             }
             
             let parsedLine = line.split(separator: ",")
-            guard parsedLine.count >= 3 else {
-                return
-            }
+            guard parsedLine.count >= 3,
+                  let download = Int(parsedLine[1]), download >= 0,
+                  let upload = Int(parsedLine[2]), upload >= 0 else { return }
             
-            var process = Network_Process()
-            process.time = Date()
+            var process = Network_Process(time: date, download: download, upload: upload)
             
             let nameArray = parsedLine[0].split(separator: ".")
             if let pid = nameArray.last {
@@ -950,48 +939,36 @@ public class ProcessReader: Reader<[Network_Process]> {
                 process.name = "\(process.pid)"
             }
             
-            if let download = Int(parsedLine[1]) {
-                process.download = download
-            }
-            if let upload = Int(parsedLine[2]) {
-                process.upload = upload
-            }
-            
             list.append(process)
         }
         
-        self.lock.lock()
-        let previous = self.previous
-        self.lock.unlock()
-
-        var processes: [Network_Process] = []
-        if previous.isEmpty {
-            processes = list
-        } else {
-            previous.forEach { (pp: Network_Process) in
-                if let i = list.firstIndex(where: { $0.pid == pp.pid }) {
-                    let p = list[i]
-
-                    var download = p.download - pp.download
-                    var upload = p.upload - pp.upload
-                    let time = download == 0 && upload == 0 ? pp.time : Date()
-                    list[i].time = time
-
-                    if download < 0 {
-                        download = 0
-                    }
-                    if upload < 0 {
-                        upload = 0
-                    }
-
-                    processes.append(Network_Process(pid: p.pid, name: p.name, time: time, download: download, upload: upload))
-                }
-            }
+        let interval = self.interval ?? Double(self.defaultInterval)
+        let elapsed = self.previous.map { uptime - $0.uptime } ?? 0
+        guard let previous = self.previous, elapsed > 0, elapsed <= interval * 3 else {
+            self.previous = (uptime, list)
+            self.callback([])
+            return
         }
-
-        self.lock.lock()
-        self.previous = list
-        self.lock.unlock()
+        
+        var processes: [Network_Process] = []
+        previous.processes.forEach { (pp: Network_Process) in
+            guard let i = list.firstIndex(where: { $0.pid == pp.pid }) else { return }
+            let p = list[i]
+            
+            let download = max(0, p.download - pp.download)
+            let upload = max(0, p.upload - pp.upload)
+            let time = download == 0 && upload == 0 ? pp.time : date
+            list[i].time = time
+            
+            processes.append(Network_Process(
+                pid: p.pid,
+                name: p.name,
+                time: time,
+                download: self.rate(download, elapsed: elapsed),
+                upload: self.rate(upload, elapsed: elapsed)
+            ))
+        }
+        self.previous = (uptime, list)
         
         processes.sort {
             let firstMax = max($0.download, $0.upload)
@@ -1008,6 +985,11 @@ public class ProcessReader: Reader<[Network_Process]> {
         }
         
         self.callback(processes.suffix(self.numberOfProcesses).reversed())
+    }
+    
+    private func rate(_ bytes: Int, elapsed: TimeInterval) -> Int {
+        let rate = Double(bytes) / elapsed
+        return rate >= Double(Int.max) ? Int.max : Int(rate)
     }
 }
 
