@@ -91,9 +91,9 @@ internal class Popup: PopupWrapper {
     public override func loadContent() {
         self.addSection(self.initDashboard())
         self.addSection(self.initChart())
-        self.addSection(self.initDetails())
         self.addSection(self.initDisks())
         self.addSection(self.initProcesses())
+        self.addSection(self.initDetails())
         if let capacity = self.capacity { self.capacityCallback(capacity, mainDiskID: self.mainDiskID) }
         
         self.resizeToFitContent()
