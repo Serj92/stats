@@ -17,8 +17,7 @@ internal class Preview: PreviewWrapper {
     private var latestLoad: GPU_Info?
     private let utilizationHistory = LineChartData(capacity: 600)
     private let aneHistory = LineChartData(capacity: 600)
-    private let renderHistory = LineChartData(capacity: 600)
-    private let tilerHistory = LineChartData(capacity: 600)
+    private let memoryHistory = LineChartData(capacity: 600)
     private let fpsHistory = LineChartData(capacity: 600)
     
     private var initialized: Bool = false
@@ -30,24 +29,16 @@ internal class Preview: PreviewWrapper {
         Store.shared.int(key: "\(self.module.stringValue)_processes", defaultValue: 8)
     }
     
-    private var fpsField: NSTextField? = nil
+    private var circle: PieChartView? = nil
+    private var bar: BarChartView? = nil
     
-    private var utilizationBar: BarChartView? = nil
-    private var utilizationField: NSTextField? = nil
-    
-    private var renderBar: BarChartView? = nil
-    private var renderField: NSTextField? = nil
-    
-    private var tilerBar: BarChartView? = nil
-    private var tilerField: NSTextField? = nil
-    
-    private var aneBar: BarChartView? = nil
+    private var memoryField: NSTextField? = nil
     private var aneField: NSTextField? = nil
+    private var fpsField: NSTextField? = nil
     
     private var utilizationLineChart: LineChartView? = nil
     private var aneLineChart: LineChartView? = nil
-    private var renderLineChart: LineChartView? = nil
-    private var tilerLineChart: LineChartView? = nil
+    private var memoryLineChart: LineChartView? = nil
     private var fpsLineChart: LineChartView? = nil
     
     private var selectedGPU: String {
@@ -67,11 +58,12 @@ internal class Preview: PreviewWrapper {
         let (aneHistoryView, aneHistoryChart) = self.historyView(self.aneHistory)
         self.aneLineChart = aneHistoryChart
         
-        let (renderHistoryView, renderHistoryChart) = self.historyView(self.renderHistory)
-        self.renderLineChart = renderHistoryChart
-        
-        let (tilerHistoryView, tilerHistoryChart) = self.historyView(self.tilerHistory)
-        self.tilerLineChart = tilerHistoryChart
+        let (memoryHistoryView, memoryHistoryChart) = self.historyView(self.memoryHistory)
+        memoryHistoryChart.setLegend(x: true, y: false)
+        memoryHistoryChart.setToolTipFunc { v in
+            return Units(bytes: Int64(v.value)).getReadableMemory(style: .memory)
+        }
+        self.memoryLineChart = memoryHistoryChart
         
         let (fpsHistoryView, fpsHistoryChart) = self.historyView(self.fpsHistory)
         fpsHistoryChart.setSuffix(" fps")
@@ -81,17 +73,16 @@ internal class Preview: PreviewWrapper {
         firstSplitView.orientation = .horizontal
         firstSplitView.distribution = .fillEqually
         firstSplitView.addArrangedSubview(PreferencesSection(title: localizedString("GPU utilization history"), [historyView]))
-        firstSplitView.addArrangedSubview(PreferencesSection(title: localizedString("ANE utilization history"), [aneHistoryView]))
+        firstSplitView.addArrangedSubview(PreferencesSection(title: localizedString("Memory usage history"), [memoryHistoryView]))
         
         let secondSplitView = NSStackView()
         secondSplitView.orientation = .horizontal
         secondSplitView.distribution = .fillEqually
-        secondSplitView.addArrangedSubview(PreferencesSection(title: localizedString("Renderer utilization history"), [renderHistoryView]))
-        secondSplitView.addArrangedSubview(PreferencesSection(title: localizedString("Tiler utilization history"), [tilerHistoryView]))
+        secondSplitView.addArrangedSubview(PreferencesSection(title: localizedString("ANE utilization history"), [aneHistoryView]))
+        secondSplitView.addArrangedSubview(PreferencesSection(title: localizedString("FPS history"), [fpsHistoryView]))
         
         self.addArrangedSubview(firstSplitView)
         self.addArrangedSubview(secondSplitView)
-        self.addArrangedSubview(PreferencesSection(title: localizedString("FPS history"), [fpsHistoryView]))
         #if arch(arm64)
         self.addArrangedSubview(self.topProcesses())
         #endif
@@ -106,19 +97,14 @@ internal class Preview: PreviewWrapper {
         self.subviews.forEach { $0.removeFromSuperview() }
         self.processes = nil
         self.processesSection = nil
-        self.fpsField = nil
-        self.utilizationBar = nil
-        self.utilizationField = nil
-        self.renderBar = nil
-        self.renderField = nil
-        self.tilerBar = nil
-        self.tilerField = nil
-        self.aneBar = nil
+        self.circle = nil
+        self.bar = nil
+        self.memoryField = nil
         self.aneField = nil
+        self.fpsField = nil
         self.utilizationLineChart = nil
         self.aneLineChart = nil
-        self.renderLineChart = nil
-        self.tilerLineChart = nil
+        self.memoryLineChart = nil
         self.fpsLineChart = nil
         self.initialized = false
         self.initializedProcesses = false
@@ -133,7 +119,7 @@ internal class Preview: PreviewWrapper {
         view.distribution = .fill
         view.orientation = .horizontal
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.heightAnchor.constraint(equalToConstant: 90).isActive = true
+        view.heightAnchor.constraint(equalToConstant: 100).isActive = true
         view.edgeInsets = NSEdgeInsets(
             top: Constants.Settings.margin,
             left: Constants.Settings.margin,
@@ -142,87 +128,55 @@ internal class Preview: PreviewWrapper {
         )
         view.spacing = Constants.Settings.margin
         
+        let circle = PieChartView(drawValue: true)
+        circle.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        circle.toolTip = localizedString("GPU utilization")
+        self.circle = circle
+        
         let details: NSView = {
             let view = NSStackView()
             view.orientation = .vertical
             view.distribution = .fillEqually
             view.spacing = 2
             
-            var titleValue = localizedString("Unknown")
             let gpu = SystemKit.shared.device.info.gpu?.first{ $0.id == self.selectedGPU } ?? SystemKit.shared.device.info.gpu?.first
-            if let gpu {
-                if let name = gpu.name {
-                    titleValue = name
-                }
-                if let cores = gpu.cores {
-                    titleValue.append(" (\(cores) cores)")
-                }
+            let title = NSStackView()
+            title.addArrangedSubview(LabelField(gpu?.name ?? localizedString("Unknown"), size: 13))
+            title.addArrangedSubview(NSView())
+            if let cores = gpu?.cores {
+                title.addArrangedSubview(LabelField(localizedString("Number of cores", "\(cores)"), size: 11))
             }
             
-            let fpsField = LabelField("0 FPS")
-            self.fpsField = fpsField
+            let bar = BarChartView(size: 9, horizontal: true)
+            self.bar = bar
             
-            let title = NSStackView()
-            title.addArrangedSubview(LabelField(titleValue))
-            title.addArrangedSubview(NSView())
-            title.addArrangedSubview(fpsField)
+            let levels = NSStackView()
+            levels.orientation = .horizontal
+            levels.distribution = .fill
             
-            let bars: NSView = {
-                let view = NSStackView()
-                view.orientation = .horizontal
-                view.distribution = .fillEqually
-                view.spacing = 4
-                
-                let left: NSView = {
-                    let view = NSStackView()
-                    view.orientation = .vertical
-                    view.distribution = .fillEqually
-                    view.spacing = 2
-                    
-                    let utilization = self.barView(title: localizedString("GPU utilization"))
-                    self.utilizationBar = utilization.1
-                    self.utilizationField = utilization.2
-                    let render = self.barView(title: localizedString("Renderer utilization"))
-                    self.renderBar = render.1
-                    self.renderField = render.2
-                    
-                    view.addArrangedSubview(utilization.0)
-                    view.addArrangedSubview(render.0)
-                    
-                    return view
-                }()
-                
-                let right: NSView = {
-                    let view = NSStackView()
-                    view.orientation = .vertical
-                    view.distribution = .fillEqually
-                    view.spacing = 2
-                    
-                    let ane = self.barView(title: localizedString("ANE utilization"))
-                    self.aneBar = ane.1
-                    self.aneField = ane.2
-                    let tiler = self.barView(title: localizedString("Tiler utilization"))
-                    self.tilerBar = tiler.1
-                    self.tilerField = tiler.2
-                    
-                    view.addArrangedSubview(ane.0)
-                    view.addArrangedSubview(tiler.0)
-                    
-                    return view
-                }()
-                
-                view.addArrangedSubview(left)
-                view.addArrangedSubview(right)
-                
-                return view
-            }()
+            let leftSpacer = NSView()
+            let rightSpacer = NSView()
+            
+            self.memoryField = previewRow(levels, space: false, title: "\(localizedString("Memory")):", value: "")
+            levels.addArrangedSubview(leftSpacer)
+            self.aneField = previewRow(levels, space: false, title: "\(localizedString("ANE")):", value: "")
+            levels.addArrangedSubview(rightSpacer)
+            self.fpsField = previewRow(levels, space: false, title: "\(localizedString("FPS")):", value: "")
+            
+            leftSpacer.widthAnchor.constraint(equalTo: rightSpacer.widthAnchor).isActive = true
+            self.memoryField?.widthAnchor.constraint(equalToConstant: 80).isActive = true
+            self.aneField?.widthAnchor.constraint(equalToConstant: 40).isActive = true
+            self.fpsField?.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            [self.memoryField, self.aneField, self.fpsField].forEach { $0?.alignment = .natural }
             
             view.addArrangedSubview(title)
-            view.addArrangedSubview(bars)
+            view.addArrangedSubview(bar)
+            view.addArrangedSubview(levels)
             
             return view
         }()
         
+        view.addArrangedSubview(circle)
         view.addArrangedSubview(details)
         
         return view
@@ -240,34 +194,6 @@ internal class Preview: PreviewWrapper {
         view.addArrangedSubview(chart)
         
         return (view, chart)
-    }
-    
-    private func barView(title: String) -> (NSView, BarChartView, NSTextField) {
-        let view = NSStackView()
-        view.orientation = .vertical
-        view.distribution = .fillEqually
-        view.spacing = 2
-        
-        let titleField = LabelField(title)
-        titleField.font = .systemFont(ofSize: 10, weight: .regular)
-        let valueField = ValueField()
-        valueField.font = .systemFont(ofSize: 10, weight: .regular)
-        
-        let header: NSStackView = NSStackView()
-        header.orientation = .horizontal
-        header.distribution = .fill
-        
-        header.addArrangedSubview(titleField)
-        header.addArrangedSubview(NSView())
-        header.addArrangedSubview(valueField)
-        
-        let bar = BarChartView(size: 8, horizontal: true)
-        bar.heightAnchor.constraint(equalToConstant: 8).isActive = true
-        
-        view.addArrangedSubview(header)
-        view.addArrangedSubview(bar)
-        
-        return (view, bar, valueField)
     }
     
     private func topProcesses() -> NSView {
@@ -329,13 +255,9 @@ internal class Preview: PreviewWrapper {
                 self.aneHistory.append(DoubleValue(value, at: date))
                 self.aneLineChart?.historyUpdated()
             }
-            if let value = value.renderUtilization {
-                self.renderHistory.append(DoubleValue(value, at: date))
-                self.renderLineChart?.historyUpdated()
-            }
-            if let value = value.tilerUtilization {
-                self.tilerHistory.append(DoubleValue(value, at: date))
-                self.tilerLineChart?.historyUpdated()
+            if let value = value.memory {
+                self.memoryHistory.append(DoubleValue(value, at: date))
+                self.memoryLineChart?.historyUpdated()
             }
             if let value = value.fps {
                 self.fpsHistory.append(DoubleValue(value/100, at: date))
@@ -348,25 +270,14 @@ internal class Preview: PreviewWrapper {
     
     private func renderLoad(_ value: GPU_Info) {
         if (self.window?.isVisible ?? false) || !self.initialized {
-            if let value = value.utilization {
-                self.utilizationField?.stringValue = "\(Int(value.rounded(toPlaces: 2) * 100))%"
-                self.utilizationBar?.setValue(ColorValue(value))
+            if let utilization = value.utilization {
+                self.circle?.toolTip = "\(localizedString("GPU utilization")): \(Int(utilization.rounded(toPlaces: 2) * 100))%"
+                self.circle?.setValue(utilization)
+                self.bar?.setValue(ColorValue(utilization, color: .systemBlue))
             }
-            if let value = value.renderUtilization {
-                self.renderField?.stringValue = "\(Int(value.rounded(toPlaces: 2) * 100))%"
-                self.renderBar?.setValue(ColorValue(value))
-            }
-            if let value = value.tilerUtilization {
-                self.tilerField?.stringValue = "\(Int(value.rounded(toPlaces: 2) * 100))%"
-                self.tilerBar?.setValue(ColorValue(value))
-            }
-            if let value = value.aneUtilization {
-                self.aneField?.stringValue = "\(Int(value.rounded(toPlaces: 2) * 100))%"
-                self.aneBar?.setValue(ColorValue(value))
-            }
-            if let value = value.fps {
-                self.fpsField?.stringValue = "\(Int(value)) FPS"
-            }
+            self.memoryField?.stringValue = value.memory.map { Units(bytes: Int64($0)).getReadableMemory(style: .memory) } ?? "n/a"
+            self.aneField?.stringValue = value.aneUtilization.map { "\(Int(($0 * 100).rounded()))%" } ?? "n/a"
+            self.fpsField?.stringValue = value.fps.map { "\(Int($0.rounded()))" } ?? "n/a"
             self.initialized = true
         }
     }
