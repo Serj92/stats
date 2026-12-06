@@ -320,8 +320,6 @@
 "GPU utilization" = "Навантаженість графічного процесора";
 "Model" = "Модель";
 "Status" = "Статус";
-"Renderer utilization history" = "Історія використання рендерера"; // qwen3.8:27b
-"Tiler utilization history" = "Історія використання тайлера"; // qwen3.8:27b
 "GPU usage threshold" = "Поріг використання графічного процесора";
 "GPU usage is" = "Використання графічного процесора %0";
 "ANE utilization" = "Використання ANE"; // qwen3.8:27b

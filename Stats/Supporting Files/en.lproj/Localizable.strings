@@ -320,8 +320,6 @@
 "GPU utilization" = "GPU utilization";
 "Model" = "Model";
 "Status" = "Status";
-"Renderer utilization history" = "Renderer utilization history";
-"Tiler utilization history" = "Tiler utilization history";
 "GPU usage threshold" = "GPU usage threshold";
 "GPU usage is" = "GPU usage is %0";
 "ANE utilization" = "ANE utilization";
