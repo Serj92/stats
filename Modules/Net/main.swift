@@ -222,6 +222,7 @@ public class Network: Module {
             self?.setUsageReset()
         }
         self.settingsView.connectivityHostCallback = { [weak self] isDisabled in
+            self?.connectivityReader?.closeConn()
             if isDisabled {
                 self?.popupView.resetConnectivityView()
                 self?.connectivityCallback(Network_Connectivity(status: false))
