@@ -478,7 +478,11 @@ internal class Popup: PopupWrapper {
         container.isHidden = true
         self.frequencySection = container
         
-        container.addArrangedSubview(separatorView(localizedString("Frequency"), width: self.frame.width))
+        let separator = separatorView(localizedString("Frequency"), width: self.frame.width)
+        container.addArrangedSubview(separator)
+        // Fork: upstream pins the separator in every other section; without it the lines collapse
+        // to the title's width when the popup is reopened.
+        separator.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
         self.coresFreqField = popupRow(container, title: "\(localizedString("All cores")):", value: "").1
         
         if isARM {
