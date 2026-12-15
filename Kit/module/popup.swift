@@ -328,6 +328,13 @@ open class PopupWrapper: NSStackView, Popup_p {
             // to its title's width. Upstream's addSection pins the width the same way. Removing
             // the view from the column drops this constraint with it.
             $0.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            // A stack section without a fixed height (CPU's average load) hugs its content exactly as
+            // weakly as the column does, so which of them took the leftover height was arbitrary.
+            // Make the section win: the leftover stays a strip at the bottom of the column. Vertical
+            // stacks only: on the horizontal dashboards it pulls the readings up and clips them.
+            if let stack = $0 as? NSStackView, stack.orientation == .vertical {
+                stack.setHuggingPriority(.defaultHigh, for: .vertical)
+            }
             self.placedSections.insert(ObjectIdentifier($0))
         }
     }
