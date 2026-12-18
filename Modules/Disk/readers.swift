@@ -183,8 +183,11 @@ internal class ActivityReader: Reader<Disks> {
         let BSDName: String
         let removableState: Bool
         let drive: drive?
-        let driver: io_registry_entry_t // retained, 0 when unresolved
-        let id: UInt64?
+        let drivers: [UInt64: io_registry_entry_t]? // retained, keyed by registry entry ID
+        
+        func release() {
+            self.drivers?.values.forEach { IOObjectRelease($0) }
+        }
     }
     private var targets: [URL: Target] = [:]
     
@@ -195,7 +198,7 @@ internal class ActivityReader: Reader<Disks> {
     
     deinit {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        self.targets.values.forEach { if $0.driver != 0 { IOObjectRelease($0.driver) } }
+        self.targets.values.forEach { $0.release() }
     }
     
     public override func pause() {
@@ -212,7 +215,7 @@ internal class ActivityReader: Reader<Disks> {
         self.readLock.lock()
         defer { self.readLock.unlock() }
         self.samples.removeAll()
-        self.targets.values.forEach { if $0.driver != 0 { IOObjectRelease($0.driver) } }
+        self.targets.values.forEach { $0.release() }
         self.targets.removeAll()
     }
     
@@ -256,37 +259,21 @@ internal class ActivityReader: Reader<Disks> {
                 if let cached = self.targets[url], cached.BSDName == BSDName, cached.removableState == removableState {
                     target = cached
                 } else {
-                    if let old = self.targets[url], old.driver != 0 { IOObjectRelease(old.driver) }
+                    self.targets[url]?.release()
                     target = ActivityReader.resolve(disk, BSDName: BSDName, removableState: removableState)
                     self.targets[url] = target
                 }
                 
                 guard var d = target.drive else { continue }
                 defer { list.append(d) }
-                guard let id = target.id else { continue }
-                let driver = target.driver
+                guard let drivers = target.drivers else { continue }
                 
-                if let value = values[id] {
-                    d.activity = value
-                    continue
-                }
-                
-                let property = IORegistryEntryCreateCFProperty(driver, kIOBlockStorageDriverStatisticsKey as CFString, kCFAllocatorDefault, 0)
-                let counters = property?.takeRetainedValue() as? NSDictionary
-                let time = DispatchTime.now().uptimeNanoseconds
-                let previous = self.samples[id]
-                let elapsed = previous.map { time > $0.time ? Double(time - $0.time) / 1_000_000_000 : 0 } ?? 0
-                
-                let read = ActivityReader.activity(counters?.object(forKey: kIOBlockStorageDriverStatisticsBytesReadKey), previous: previous?.read, elapsed: elapsed)
-                let write = ActivityReader.activity(counters?.object(forKey: kIOBlockStorageDriverStatisticsBytesWrittenKey), previous: previous?.write, elapsed: elapsed)
-                d.activity = stats(read: read.rate, write: write.rate, readBytes: Int64(clamping: read.bytes ?? 0), writeBytes: Int64(clamping: write.bytes ?? 0))
-                self.samples[id] = (read.bytes, write.bytes, time)
-                values[id] = d.activity
+                d.activity = ActivityReader.volumeActivity(drivers, values: &values, sample: self.driverActivity)
             }
         }
         
         for (url, target) in self.targets where !seen.contains(url) {
-            if target.driver != 0 { IOObjectRelease(target.driver) }
+            target.release()
             self.targets.removeValue(forKey: url)
         }
         
@@ -298,22 +285,46 @@ internal class ActivityReader: Reader<Disks> {
     
     private static func resolve(_ disk: DADisk, BSDName: String, removableState: Bool) -> Target {
         guard let d = driveDetails(disk, removableState: removableState) else {
-            return Target(BSDName: BSDName, removableState: removableState, drive: nil, driver: 0, id: nil)
+            return Target(BSDName: BSDName, removableState: removableState, drive: nil, drivers: nil)
         }
         let media = DADiskCopyIOMedia(disk)
         guard media != 0 else {
-            return Target(BSDName: BSDName, removableState: removableState, drive: d, driver: 0, id: nil)
+            return Target(BSDName: BSDName, removableState: removableState, drive: d, drivers: nil)
         }
         defer { IOObjectRelease(media) }
-        guard let driver = getDeviceIOParent(media) else {
-            return Target(BSDName: BSDName, removableState: removableState, drive: d, driver: 0, id: nil)
+        return Target(BSDName: BSDName, removableState: removableState, drive: d, drivers: getDeviceIODrivers(media))
+    }
+    
+    private func driverActivity(_ id: UInt64, _ driver: io_registry_entry_t) -> stats {
+        let property = IORegistryEntryCreateCFProperty(driver, kIOBlockStorageDriverStatisticsKey as CFString, kCFAllocatorDefault, 0)
+        let counters = property?.takeRetainedValue() as? NSDictionary
+        let time = DispatchTime.now().uptimeNanoseconds
+        let previous = self.samples[id]
+        let elapsed = previous.map { time > $0.time ? Double(time - $0.time) / 1_000_000_000 : 0 } ?? 0
+        
+        let read = ActivityReader.activity(counters?.object(forKey: kIOBlockStorageDriverStatisticsBytesReadKey), previous: previous?.read, elapsed: elapsed)
+        let write = ActivityReader.activity(counters?.object(forKey: kIOBlockStorageDriverStatisticsBytesWrittenKey), previous: previous?.write, elapsed: elapsed)
+        self.samples[id] = (read.bytes, write.bytes, time)
+        return stats(read: read.rate, write: write.rate, readBytes: Int64(clamping: read.bytes ?? 0), writeBytes: Int64(clamping: write.bytes ?? 0))
+    }
+    
+    internal static func volumeActivity(_ drivers: [UInt64: io_registry_entry_t], values: inout [UInt64: stats], sample: (UInt64, io_registry_entry_t) -> stats) -> stats {
+        func sum(_ lhs: Int64, _ rhs: Int64) -> Int64 {
+            let (value, overflow) = lhs.addingReportingOverflow(rhs)
+            return overflow ? Int64.max : value
         }
-        var id: UInt64 = 0
-        guard IORegistryEntryGetRegistryEntryID(driver, &id) == KERN_SUCCESS else {
-            IOObjectRelease(driver)
-            return Target(BSDName: BSDName, removableState: removableState, drive: d, driver: 0, id: nil)
+        
+        var total = stats()
+        for (id, driver) in drivers {
+            let value = values[id] ?? sample(id, driver)
+            values[id] = value
+            
+            total.read = sum(total.read, value.read)
+            total.write = sum(total.write, value.write)
+            total.readBytes = sum(total.readBytes, value.readBytes)
+            total.writeBytes = sum(total.writeBytes, value.writeBytes)
         }
-        return Target(BSDName: BSDName, removableState: removableState, drive: d, driver: driver, id: id)
+        return total
     }
     
     internal static func activity(_ value: Any?, previous: UInt64?, elapsed: Double) -> (bytes: UInt64?, rate: Int64) {
@@ -331,14 +342,14 @@ internal class ActivityReader: Reader<Disks> {
     }
 }
 
-// Returns a retained driver only when all ancestor branches resolve to one driver.
-internal func getDeviceIOParent(_ media: io_registry_entry_t) -> io_registry_entry_t? {
+// Returns retained storage drivers keyed by registry entry ID.
+private func getDeviceIODrivers(_ media: io_registry_entry_t) -> [UInt64: io_registry_entry_t]? {
     IOObjectRetain(media)
     
     var entries = [media]
     defer { entries.forEach { IOObjectRelease($0) } }
     var visited: Set<UInt64> = []
-    var driver: io_registry_entry_t?
+    var drivers: [UInt64: io_registry_entry_t] = [:]
     var index = 0
     
     while index < entries.count {
@@ -350,8 +361,7 @@ internal func getDeviceIOParent(_ media: io_registry_entry_t) -> io_registry_ent
         guard visited.count <= 256 else { return nil }
         
         if IOObjectConformsTo(entry, kIOBlockStorageDriverClass) != 0 {
-            guard driver == nil else { return nil }
-            driver = entry
+            drivers[id] = entry
             continue
         }
         
@@ -366,9 +376,8 @@ internal func getDeviceIOParent(_ media: io_registry_entry_t) -> io_registry_ent
         guard IOIteratorIsValid(iterator) != 0 else { return nil }
     }
     
-    guard let driver else { return nil }
-    IOObjectRetain(driver)
-    return driver
+    drivers.values.forEach { IOObjectRetain($0) }
+    return drivers
 }
 
 private func driveIdentityChanged(_ d: drive, _ url: URL, _ disk: DADisk) -> Bool {
