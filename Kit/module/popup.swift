@@ -112,7 +112,6 @@ open class PopupWrapper: NSStackView, Popup_p {
     open func setKeyboardShortcut(_ binding: [UInt16]) {
         self.keyboardShortcut = binding
         Store.shared.set(key: "\(self.title)_popup_keyboardShortcut", value: binding)
-        NotificationCenter.default.post(name: .keyboardShortcutChanged, object: nil)
     }
     
     // Upstream builds popups from sections (`addSection` … `resizeToFitContent`) stacked in one
