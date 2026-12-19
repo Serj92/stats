@@ -239,6 +239,20 @@
 
 ---
 
+## 10. Подсветка значка, пока открыт его попап
+
+**Идея.** Значок в меню-баре подсвечен всё время, пока открыто его окно, как у системных. Настройки нет, включено всегда.
+
+**Как устроено.** Своего фона не рисуем, держим штатную подсветку `NSStatusBarButton.highlight(true)`. `Module.listenForPopupToggle` отдаёт попапу кнопку (`MenuBar.statusButton(for:)`: своя в режиме oneView, иначе кнопка виджета), `PopupWindow` включает подсветку в `show(at:)` и гасит в `visibilityCallback`.
+
+**Грабли.** Пока кнопка мыши нажата, AppKit крутит цикл в `NSEventTrackingRunLoopMode` и при отпускании гасит подсветку сам. Поэтому включать её надо через `RunLoop.main.perform(inModes: [.default])`, то есть после отпускания. С `DispatchQueue.main.async` касание тачпада работает, а настоящее нажатие нет. Программный клик (`NSApp.postEvent`) удержания не имитирует, пока не подменить `+[NSEvent pressedMouseButtons]`.
+
+**Ограничение.** В режиме объединённых модулей (`CombinedView`) подсветки нет, он выключен.
+
+**Файлы.** `Kit/module/popup.swift`, `Kit/module/module.swift`, `Kit/module/widget.swift`.
+
+---
+
 ## Где найти место под новую фичу
 
 Большинство виджетов — `Kit/Widgets/*.swift` (shared между модулями). Если добавляешь новую опцию виджета: persistent state + UI в `settings()` + публичный API + ветка в `draw()`.
