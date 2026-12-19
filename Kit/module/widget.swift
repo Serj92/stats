@@ -281,7 +281,7 @@ public class SWidget {
     }
     
     private let imageProvider: () -> NSImage
-    private var menuBarItem: NSStatusItem? = nil
+    fileprivate var menuBarItem: NSStatusItem? = nil
     private var originX: CGFloat
     
     public init(_ type: widget_t, defaultWidget: widget_t, module: String, item: widget_p, image: @autoclosure @escaping () -> NSImage) {
@@ -485,6 +485,11 @@ public class MenuBar {
             self.setupMenuBarItem(false)
         }
         self.callback?()
+    }
+    
+    // button the popup was opened from: own one in the one view mode, the widget's one otherwise
+    internal func statusButton(for type: widget_t?) -> NSStatusBarButton? {
+        self.menuBarItem?.button ?? self.widgets.first(where: { $0.type == type })?.menuBarItem?.button
     }
     
     private func setupMenuBarItem(_ state: Bool) {

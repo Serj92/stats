@@ -373,6 +373,7 @@ open class Module {
             reopen = popup.openedBy != nil && popup.openedBy != widget
             popup.openedBy = widget
         }
+        popup.statusButton = self.menuBar.statusButton(for: notification.userInfo?["widget"] as? widget_t)
         
         if !popup.occlusionState.contains(.visible) || reopen {
             popup.contentView?.invalidateIntrinsicContentSize()

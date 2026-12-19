@@ -361,6 +361,13 @@ public class PopupWindow: NSPanel, NSWindowDelegate {
         }
     }
     internal var openedBy: widget_t? = nil
+    // menu bar button the popup belongs to, highlighted while the popup is open
+    internal weak var statusButton: NSStatusBarButton? = nil {
+        didSet {
+            guard oldValue !== self.statusButton else { return }
+            oldValue?.highlight(false)
+        }
+    }
     
     public init(title: String, module: ModuleType, view: Popup_p?, visibilityCallback: @escaping (_ state: Bool) -> Void) {
         self.viewController = PopupViewController(module: module)
@@ -381,6 +388,7 @@ public class PopupWindow: NSPanel, NSWindowDelegate {
         self.viewController.visibilityCallback = { [weak self] state in
             if !state {
                 self?.locked = false
+                self?.statusButton?.highlight(false)
             }
             visibilityCallback(state)
         }
@@ -403,6 +411,13 @@ public class PopupWindow: NSPanel, NSWindowDelegate {
         self.locked = false
         self.orderFrontRegardless()
         self.makeKey()
+        
+        // AppKit drops the highlight when the mouse is released. The press is tracked in its own run loop mode,
+        // so a default mode block runs right after the release (a main queue one would run before it).
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            guard let self, self.isVisible else { return }
+            self.statusButton?.highlight(true)
+        }
     }
     
     public func windowWillMove(_ notification: Notification) {
