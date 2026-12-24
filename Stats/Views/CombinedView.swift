@@ -609,31 +609,9 @@ private class FanControlCard: NSStackView {
         for sw in self.switches { sw.state = sw.tag == level ? .on : .off }
     }
 
-    // Read the daemon's status file (same format as the CPU popup): "<pct> <rpm0,rpm1,…> <driver>".
     private func refresh() {
         self.syncSwitches()
-        guard let field = self.statusField else { return }
-        guard let data = try? Data(contentsOf: self.statusURL),
-              let mtime = try? self.statusURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-              Date().timeIntervalSince(mtime) < 6 else {
-            field.stringValue = "—"
-            return
-        }
-        let parts = String(decoding: data, as: UTF8.self).split(separator: " ")
-        guard parts.count >= 2, let pct = Int(parts[0]) else {
-            field.stringValue = "—"
-            return
-        }
-        let rpms = parts[1].split(separator: ",").compactMap { Int($0) }
-        let rpmStr: String
-        if rpms.isEmpty {
-            rpmStr = ""
-        } else if rpms.allSatisfy({ $0 == rpms[0] }) {
-            rpmStr = "\(rpms[0])"
-        } else {
-            rpmStr = rpms.map(String.init).joined(separator: "/")
-        }
-        field.stringValue = rpmStr.isEmpty ? "\(pct)%" : "\(rpmStr) rpm · \(pct)%"
+        self.statusField?.stringValue = fanStatusText(from: self.statusURL) ?? "—"
     }
 
     private func sync() { self.refresh() }

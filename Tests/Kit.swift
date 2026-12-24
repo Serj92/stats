@@ -120,4 +120,37 @@ class KitTests: XCTestCase {
         XCTAssertEqual(Units(bytes: 123_450_000).getReadableSpeed(unit: "MB"), "123.45 MB/s")
         XCTAssertEqual(Units(bytes: 1_000_000_000).getReadableSpeed(unit: "KB"), "1000000.00 KB/s")
     }
+
+    private func fanStatus(_ line: String, age: TimeInterval = 0) throws -> String? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data(line.utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: url.path)
+        return fanStatusText(from: url)
+    }
+
+    func testFanStatus_macOSHasTheFans() throws {
+        XCTAssertEqual(try fanStatus("0 0,0 system"), "0 rpm · macOS")
+        XCTAssertEqual(try fanStatus("0 2328,2331 system"), "2329 rpm · macOS")
+    }
+
+    func testFanStatus_daemonDrives() throws {
+        XCTAssertEqual(try fanStatus("9 2736,2741 curve"), "2738 rpm · 9%")
+        XCTAssertEqual(try fanStatus("50 4558,4558 manual"), "4558 rpm · 50%")
+        XCTAssertEqual(try fanStatus("0 2325,2315 curve"), "2320 rpm · \(localizedString("Min"))")
+    }
+
+    func testFanStatus_showsBothFansWhenTheyDisagree() throws {
+        XCTAssertEqual(try fanStatus("25 0,3438 curve"), "0/3438 rpm · 25%")
+    }
+
+    func testFanStatus_survivesTakeoverButNotDeadDaemon() throws {
+        XCTAssertEqual(try fanStatus("25 3438,3438 manual", age: 12), "3438 rpm · 25%")
+        XCTAssertNil(try fanStatus("25 3438,3438 manual", age: 30))
+    }
+
+    func testFanStatus_noSpeeds() throws {
+        XCTAssertNil(try fanStatus("40  curve"))
+        XCTAssertNil(try fanStatus(""))
+    }
 }

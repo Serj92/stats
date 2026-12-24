@@ -415,32 +415,10 @@ internal class Popup: PopupWrapper {
         return view
     }
 
-    // Read the daemon's live status file and show current fan RPM + effective %. Cheap — a ~20-byte
-    // read on the popup's existing per-tick heartbeat, only while visible. Missing/stale (daemon not
-    // reporting) → "—". Format written by the daemon: "<pct> <rpm0,rpm1,…> <driver>".
+    // Show the current fan RPM and what sets it. Cheap — a ~20-byte read on the popup's existing
+    // per-tick heartbeat, only while visible. Daemon not reporting → "—".
     private func refreshFanStatus() {
-        guard let field = self.fanStatusField else { return }
-        guard let data = try? Data(contentsOf: self.fanStatusURL),
-              let mtime = try? self.fanStatusURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-              Date().timeIntervalSince(mtime) < 6 else {
-            field.stringValue = "—"
-            return
-        }
-        let parts = String(decoding: data, as: UTF8.self).split(separator: " ")
-        guard parts.count >= 2, let pct = Int(parts[0]) else {
-            field.stringValue = "—"
-            return
-        }
-        let rpms = parts[1].split(separator: ",").compactMap { Int($0) }
-        let rpmStr: String
-        if rpms.isEmpty {
-            rpmStr = ""
-        } else if rpms.allSatisfy({ $0 == rpms[0] }) {
-            rpmStr = "\(rpms[0])"
-        } else {
-            rpmStr = rpms.map(String.init).joined(separator: "/")
-        }
-        field.stringValue = rpmStr.isEmpty ? "\(pct)%" : "\(rpmStr) rpm · \(pct)%"
+        self.fanStatusField?.stringValue = fanStatusText(from: self.fanStatusURL) ?? "—"
     }
 
     // Reflect the flag file onto the switches: at most one is on, matching the written level; none

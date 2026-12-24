@@ -479,6 +479,27 @@ public func portalRow(_ v: NSStackView, title: String, value: String = "", isSel
     return (labelView, valueView, view)
 }
 
+// Text for the "Current speed" rows (CPU popup, combined grid) from the file the fun-fan-control
+// daemon rewrites every tick: "<pct> <rpm0,rpm1,…> <driver>". nil = the daemon is not reporting.
+public func fanStatusText(from url: URL) -> String? {
+    // The daemon skips ticks while it takes the fans over from macOS, which can last 10 seconds.
+    guard let data = try? Data(contentsOf: url),
+          let mtime = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+          Date().timeIntervalSince(mtime) < 15 else { return nil }
+    let parts = String(decoding: data, as: UTF8.self).split(separator: " ")
+    guard parts.count == 3, let pct = Int(parts[0]) else { return nil }
+    let rpms = parts[1].split(separator: ",").compactMap { Int($0) }
+    guard let low = rpms.min(), let high = rpms.max() else { return nil }
+
+    // Measured speeds of equally driven fans always differ a little.
+    let speed = high - low <= 100 ? "\((low + high) / 2)" : rpms.map(String.init).joined(separator: "/")
+    switch parts[2] {
+    case "system": return "\(speed) rpm · macOS"
+    case "curve", "manual": return "\(speed) rpm · \(pct == 0 ? localizedString("Min") : "\(pct)%")" // 0% is the minimum RPM, not a stop
+    default: return "\(speed) rpm"
+    }
+}
+
 public func popupWithColorRow(_ view: NSView, color: NSColor, title: String, value: String) -> (ColorBlock, LabelField, ValueField) {
     let rowView: NSView = NSView(frame: NSRect(x: 0, y: 0, width: view.frame.width, height: 22))
     
